@@ -1,6 +1,6 @@
 // Pintaru Inhil PWA — cache SHELL saja.
 // Aplikasi (/exec Apps Script) dan semua data selalu dari jaringan, tidak pernah di-cache.
-const CACHE = 'pintaru-inhil-shell-v1';
+const CACHE = 'pintaru-inhil-shell-v2';
 const SHELL = [
   './',
   './index.html',
