@@ -21,7 +21,7 @@
 // 7 hari + tolak waktu masa depan; sidik kunci = SHA-256 hex
 // penuh raw applicationServerKey (definisi shell, server
 // menyamakan).
-const CACHE = 'pintaru-inhil-shell-v34'; /* v102 */
+const CACHE = 'pintaru-inhil-shell-v35'; /* v103 */
 const PREFIX = 'pintaru-inhil-shell-';
 // Cache meta (hitungan badge + pending subscription) bukan aset
 // shell; jangan ikut terhapus saat versi cache shell berganti.
@@ -87,7 +87,11 @@ self.addEventListener('install', (event) => {
   // langsung aktif agar SW baru tidak menunggu tanpa batas.
   event.waitUntil(
     caches.open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
+      // v103 precache reload: aset shell + manifest tidak
+      // boleh diambil dari HTTP cache lama (warna manifest
+      // lama menahan strip sistem bawah tetap teal).
+      .then((cache) => cache.addAll(
+        SHELL.map((p) => new Request(p, { cache: 'reload' }))))
       .then(() => self.clients.matchAll({
         type: 'window', includeUncontrolled: true
       }))
@@ -162,6 +166,27 @@ self.addEventListener('fetch', (event) => {
 
   // Di luar allowlist shell: jaringan apa adanya, tanpa cache.
   if (!SHELL_PATHS.has(url.pathname)) return;
+
+  // v103 manifest network-first: theme/background manifest
+  // menentukan warna strip sistem PWA terpasang; manifest
+  // cache-first bisa menyajikan warna lama. Jaringan dulu,
+  // segarkan cache, fallback cache hanya saat offline.
+  if (url.pathname.endsWith('/manifest.webmanifest')) {
+    const kunciMan = url.origin + url.pathname;
+    event.respondWith(
+      fetch(event.request, { cache: 'no-cache' }).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE)
+            .then((cache) => cache.put(new Request(kunciMan), copy))
+            .catch(() => {});
+        }
+        return res;
+      }).catch(() => caches.open(CACHE)
+        .then((cache) => cache.match(kunciMan)))
+    );
+    return;
+  }
 
   // Aset shell: cache dulu, lalu jaringan (dan segarkan cache
   // pada kunci kanonis tanpa query). Pencarian HANYA di cache
