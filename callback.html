@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://script.google.com; base-uri 'none'; form-action 'none'">
+<title>Login Google Pintaru Inhil</title>
+<style>
+  body{margin:0;min-height:100dvh;display:flex;align-items:center;justify-content:center;background:#050505;color:#fff;font-family:system-ui,sans-serif;padding:24px;box-sizing:border-box}
+  main{max-width:420px;text-align:center}
+  h1{font-size:20px;margin:0 0 10px}
+  p{color:#c8d2d2;line-height:1.55;margin:0 0 14px}
+  button,a.btn{display:inline-block;background:#20A2A0;color:#fff;border:0;border-radius:99px;padding:11px 22px;font-size:15px;font-weight:600;cursor:pointer;text-decoration:none;margin:4px}
+  .sembunyi{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="judul">Menyelesaikan login Google…</h1>
+  <p id="pesan" role="status">Meneruskan hasil login ke Pintaru Inhil. Mohon tunggu sebentar.</p>
+  <button id="ulang" type="button" class="sembunyi">Coba lagi</button>
+  <a id="cadangan" class="btn sembunyi" href="https://pintaru-inhil.blogspot.com">Kembali ke Pintaru Inhil</a>
+</main>
+<script>
+(function () {
+  'use strict';
+  /* v84 callback OAuth non-Apps Script. Hanya meneruskan code+state
+     (atau error+state) yang formatnya sah ke /exec Pintaru Inhil,
+     tanpa cookie agar perutean authuser multi-akun Google tidak
+     terjadi. Tidak menyimpan apa pun; code dibersihkan dari URL. */
+  var EXEC = 'https://script.google.com/macros/s/AKfycbzjJxoHXCxl5N8Y8rVwozCmwX2mgKKMrR16_kO66KCZDHatmW6WORH6J5t5Zcp_gxB6/exec';
+  var judul = document.getElementById('judul');
+  var pesan = document.getElementById('pesan');
+  var ulang = document.getElementById('ulang');
+  var cadangan = document.getElementById('cadangan');
+  var q = new URLSearchParams(location.search);
+  var code = q.get('code') || '';
+  var state = q.get('state') || '';
+  var error = q.get('error') || '';
+  try {
+    history.replaceState(null, '', location.pathname);
+  } catch (e) {}
+  var stateSah = /^[A-Za-z0-9-]{16,128}$/.test(state);
+  var codeSah = /^[A-Za-z0-9._~\/-]{8,512}$/.test(code);
+  var errorSah = /^[a-z_]{1,64}$/.test(error);
+  function tampil(j, p, bolehUlang) {
+    judul.textContent = j;
+    pesan.textContent = p;
+    ulang.classList.toggle('sembunyi', !bolehUlang);
+    cadangan.classList.remove('sembunyi');
+  }
+  function sinyal() {
+    /* Sinyal selesai ke aplikasi pembuka, TANPA membawa code. */
+    try {
+      if (window.opener) {
+        window.opener.postMessage(
+          { type: 'pintaru-google84-callback' }, '*');
+      }
+    } catch (e) {}
+  }
+  if (!stateSah || (!codeSah && !errorSah)) {
+    tampil('Login Google tidak selesai',
+      'Tautan callback tidak valid atau kedaluwarsa. Kembali ke ' +
+      'Pintaru Inhil lalu ulangi Masuk dengan Google.', false);
+    return;
+  }
+  var tujuan = EXEC + '?' + (errorSah && !codeSah
+    ? 'error=' + encodeURIComponent(error)
+    : 'code=' + encodeURIComponent(code)) +
+    '&state=' + encodeURIComponent(state);
+  var jalan = false;
+  function teruskan() {
+    if (jalan) return;
+    jalan = true;
+    ulang.classList.add('sembunyi');
+    judul.textContent = 'Menyelesaikan login Google…';
+    pesan.textContent = 'Meneruskan hasil login ke Pintaru Inhil. ' +
+      'Mohon tunggu sebentar.';
+    fetch(tujuan, { mode: 'no-cors', credentials: 'omit',
+      cache: 'no-store', referrerPolicy: 'no-referrer',
+      keepalive: true }).then(function () {
+      sinyal();
+      if (errorSah && !codeSah) {
+        tampil('Login Google dibatalkan',
+          'Login dibatalkan di Google. Tutup jendela ini lalu ' +
+          'ulangi Masuk dengan Google bila perlu.', false);
+      } else {
+        tampil('Berhasil, kembali ke Pintaru Inhil…',
+          'Jendela ini tertutup otomatis dan aplikasi melanjutkan ' +
+          'login. Bila tidak tertutup, tutup manual lalu kembali ' +
+          'ke jendela aplikasi.', false);
+        setTimeout(function () {
+          try { window.close(); } catch (e) {}
+        }, 900);
+      }
+    }).catch(function () {
+      jalan = false;
+      tampil('Koneksi terputus',
+        'Hasil login belum berhasil diteruskan. Periksa koneksi ' +
+        'lalu coba lagi; kode login hanya berlaku sebentar.', true);
+    });
+  }
+  ulang.addEventListener('click', teruskan);
+  teruskan();
+})();
+</script>
+</body>
+</html>
