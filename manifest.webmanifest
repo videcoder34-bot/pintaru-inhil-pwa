@@ -1,5 +1,5 @@
 {
-  "background_color": "#0ca8a1",
+  "background_color": "#050505",
   "description": "Portal Informasi Tata Ruang Kabupaten Indragiri Hilir",
   "display": "standalone",
   "icons": [
@@ -30,51 +30,57 @@
   ],
   "id": "./",
   "lang": "id",
+  "launch_handler": {
+    "client_mode": [
+      "focus-existing",
+      "navigate-existing"
+    ]
+  },
   "name": "Pintaru Inhil",
   "orientation": "any",
   "scope": "./",
   "short_name": "Pintaru Inhil",
-  "start_url": "./",
-  "theme_color": "#20A2A0",
   "shortcuts": [
     {
+      "description": "Buka daftar KKRTR",
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "icons/icon-192.png",
+          "type": "image/png"
+        }
+      ],
       "name": "KKRTR",
       "short_name": "KKRTR",
-      "description": "Buka daftar KKRTR",
-      "url": "./?menu=kkrtr",
-      "icons": [
-        {
-          "src": "icons/icon-192.png",
-          "sizes": "192x192",
-          "type": "image/png"
-        }
-      ]
+      "url": "./?menu=kkrtr"
     },
     {
+      "description": "Buka galeri berkas",
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "icons/icon-maskable-192.png",
+          "type": "image/png"
+        }
+      ],
       "name": "Berkas",
       "short_name": "Berkas",
-      "description": "Buka galeri berkas",
-      "url": "./?menu=berkas",
-      "icons": [
-        {
-          "src": "icons/icon-192.png",
-          "sizes": "192x192",
-          "type": "image/png"
-        }
-      ]
+      "url": "./?menu=berkas"
     },
     {
-      "name": "Dashboard",
-      "short_name": "Dashboard",
       "description": "Buka dashboard",
-      "url": "./?menu=dashboard",
       "icons": [
         {
-          "src": "icons/icon-192.png",
-          "sizes": "192x192",
+          "sizes": "180x180",
+          "src": "icons/apple-touch-icon.png",
           "type": "image/png"
         }
-      ]
+      ],
+      "name": "Dashboard",
+      "short_name": "Dashboard",
+      "url": "./?menu=dashboard"
     }
-  ]
+  ],
+  "start_url": "./",
+  "theme_color": "#20A2A0"
 }

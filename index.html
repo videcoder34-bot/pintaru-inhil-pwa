@@ -59,55 +59,132 @@
   var app = document.getElementById('app');
   var splash = document.getElementById('splash');
   var status = document.getElementById('splashStatus');
+  var fallback = document.getElementById('fallback');
+  var fallbackLink = document.getElementById('fallbackLink');
 
-  /* v72 Bab 17-12: shortcut ikon (?menu=kkrtr|berkas|dashboard)
-     diteruskan sebagai hash layar aplikasi. Allowlist ketat. */
-  var MENU = { dashboard: '#/dashboard', kkrtr: '#/KKRTR',
-               berkas: '#/berkas' };
-  var menu = '';
-  try {
-    menu = new URLSearchParams(location.search).get('menu') || '';
-  } catch (e) {}
-  app.src = EXEC + (MENU[menu] || '');
+  /* Audit v72: shortcut ikon (?menu=...) diteruskan ke aplikasi
+     sebagai EXEC?menu=<allowlist>, BUKAN hash — hash shell hilang
+     di wrapper Apps Script dan tidak sampai ke aplikasi nested.
+     'notifikasi' ikut allowlist untuk klik notifikasi push. */
+  var MENU = { dashboard: 1, kkrtr: 1, berkas: 1, notifikasi: 1 };
+  function menuSah(nilai) {
+    var m = String(nilai || '').toLowerCase();
+    return MENU[m] ? m : '';
+  }
+  function menuDariUrl(url) {
+    try { return menuSah(new URL(url, location.href).searchParams.get('menu')); }
+    catch (e) { return ''; }
+  }
+  function urlExec(menu) {
+    return EXEC + (menu ? '?menu=' + encodeURIComponent(menu) : '');
+  }
+  var menuAktif = menuDariUrl(location.href);
+  fallbackLink.href = urlExec(menuAktif);
 
-  /* v72 Bab 17-7: splash berstatus, bukan layar kosong. Sembunyi
-     saat aplikasi memberi kabar siap (postMessage pintaru-ready),
-     dengan fallback load iframe + batas waktu. */
+  /* Splash: sembunyi utama dari kabar 'pintaru-ready' aplikasi
+     NESTED (iframe googleusercontent di dalam wrapper Apps
+     Script — sumbernya bukan jendela wrapper). Fallback:
+     load wrapper + batas waktu, tapi tidak saat offline. */
+  var siap = false;
   var sembunyi = false;
+  var timerSembunyi = null;
+  var timerLambat = null;
+  var timerFallback = null;
+  function setStatus(t) { if (!sembunyi) status.textContent = t; }
   function hideSplash() {
     if (sembunyi) return;
     sembunyi = true;
+    if (timerSembunyi) { clearTimeout(timerSembunyi); timerSembunyi = null; }
     splash.classList.add('hide');
     setTimeout(function () { splash.style.display = 'none'; }, 600);
   }
-  function setStatus(t) { if (!sembunyi) status.textContent = t; }
+  function tampilSplash(t) {
+    siap = false;
+    sembunyi = false;
+    splash.style.display = 'flex';
+    /* paksa reflow agar transisi opacity berjalan lagi */
+    void splash.offsetWidth;
+    splash.classList.remove('hide');
+    if (t) status.textContent = t;
+  }
+  function jadwalTimerMuat() {
+    if (timerLambat) clearTimeout(timerLambat);
+    if (timerFallback) clearTimeout(timerFallback);
+    timerLambat = setTimeout(function () {
+      if (!siap) setStatus('Server sedang disiapkan, mohon tunggu…');
+    }, 8000);
+    timerFallback = setTimeout(function () {
+      if (!siap) fallback.style.display = 'block';
+    }, 15000);
+  }
+  function muatIframe(menu, pesan) {
+    menuAktif = menuSah(menu);
+    fallbackLink.href = urlExec(menuAktif);
+    fallback.style.display = navigator.onLine ? 'none' : 'block';
+    tampilSplash(pesan || (navigator.onLine
+      ? 'Menyiapkan aplikasi…'
+      : 'Tidak ada koneksi internet. Menunggu jaringan…'));
+    if (timerSembunyi) { clearTimeout(timerSembunyi); timerSembunyi = null; }
+    jadwalTimerMuat();
+    app.src = urlExec(menuAktif);
+  }
+
   if (!navigator.onLine) {
-    setStatus('Tidak ada koneksi internet. Periksa jaringan lalu buka lagi.');
+    setStatus('Tidak ada koneksi internet. Menunggu jaringan…');
+    fallback.style.display = 'block';
   }
   window.addEventListener('offline', function () {
+    if (siap) return; /* aplikasi sudah jalan: jangan ganggu */
+    if (timerSembunyi) { clearTimeout(timerSembunyi); timerSembunyi = null; }
     setStatus('Koneksi terputus. Menunggu jaringan…');
+    fallback.style.display = 'block';
   });
   window.addEventListener('online', function () {
-    setStatus('Koneksi kembali. Memuat aplikasi…');
+    /* Muat ulang iframe HANYA bila aplikasi belum siap; bila sudah
+       siap, reload akan membuang pekerjaan user. */
+    if (!siap) muatIframe(menuAktif, 'Koneksi kembali. Memuat aplikasi…');
   });
   app.addEventListener('load', function () {
+    /* load = wrapper Apps Script selesai, aplikasi nested belum
+       tentu siap; kabar ready yang menentukan. Ini hanya fallback
+       bila kabar ready tidak pernah datang. */
+    if (siap) return;
     setStatus('Hampir selesai…');
-    setTimeout(hideSplash, 2500); /* fallback bila kabar siap tak datang */
+    if (timerSembunyi) clearTimeout(timerSembunyi);
+    timerSembunyi = setTimeout(function () {
+      timerSembunyi = null;
+      if (!siap && navigator.onLine) hideSplash();
+      else if (!siap) fallback.style.display = 'block';
+    }, 5000);
   });
-  setTimeout(function () {
-    setStatus('Server sedang disiapkan, mohon tunggu…');
-  }, 8000);
-  setTimeout(function () {
-    document.getElementById('fallback').style.display = 'block';
-  }, 15000);
+
+  /* launch_handler focus-existing: shortcut saat aplikasi sudah
+     terbuka dikirim ke sini; navigasikan iframe ke menu tujuan
+     tanpa membuka jendela kedua. */
+  if ('launchQueue' in window && window.launchQueue.setConsumer) {
+    try {
+      window.launchQueue.setConsumer(function (params) {
+        var m = params && params.targetURL ? menuDariUrl(params.targetURL) : '';
+        if (m) muatIframe(m, 'Membuka ' + m + '…');
+      });
+    } catch (e) {}
+  }
 
   var swReg = null;
+  var swGagal = false;
+  function kabarSwGagal() {
+    swGagal = true;
+    if (!siap && navigator.onLine) {
+      setStatus('Mode offline & notifikasi tidak tersedia di perangkat ini. Aplikasi tetap dimuat…');
+    }
+  }
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function () {
       navigator.serviceWorker.register('sw.js').then(function (reg) {
         swReg = reg;
         /* shell baru terpasang: pakai pada pembukaan berikutnya,
-           jangan paksa reload di tengah pekerjaan user */
+           jangan paksa reload di tengah pekerjaan user (SW juga
+           tidak memaksa aktif — lihat sw.js) */
         reg.addEventListener('updatefound', function () {
           var baru = reg.installing;
           if (!baru) return;
@@ -118,15 +195,23 @@
             }
           });
         });
-      }).catch(function () {});
+        ambilPendingDariCache();
+      }).catch(kabarSwGagal);
     });
+  } else {
+    kabarSwGagal();
   }
   function regSiap() {
     if (swReg) return Promise.resolve(swReg);
-    if (!('serviceWorker' in navigator)) return Promise.reject(new Error('tanpa-sw'));
-    return navigator.serviceWorker.ready.then(function (reg) {
-      swReg = reg; return reg;
-    });
+    if (!('serviceWorker' in navigator) || swGagal) {
+      return Promise.reject(new Error('tanpa-sw'));
+    }
+    return Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise(function (_, tolak) {
+        setTimeout(function () { tolak(new Error('sw-timeout')); }, 5000);
+      })
+    ]).then(function (reg) { swReg = reg; return reg; });
   }
   function b64urlKeBytes(s) {
     var pad = '='.repeat((4 - s.length % 4) % 4);
@@ -136,17 +221,85 @@
     return out;
   }
 
-  /* Jembatan aplikasi (iframe) <-> shell.
-     Hanya pesan dari iframe aplikasi yang diterima. Isi yang
-     menyeberang: jumlah badge, kabar siap, dan subscription push
-     milik perangkat ini (atas permintaan eksplisit user di aplikasi). */
+  /* Subscription hasil pushsubscriptionchange disimpan SW sebagai
+     pending; shell meneruskannya ke aplikasi (saat ready dan pada
+     push-status) agar server menyimpan subscription baru. Pending
+     dibersihkan sesudah aplikasi mengonfirmasi lewat
+     push-subscribe dengan endpoint yang sama / unsubscribe. */
+  var PENDING_KEY = 'pintaru-push-pending';
+  function bacaPending() {
+    try {
+      var s = localStorage.getItem(PENDING_KEY);
+      return s ? JSON.parse(s) : null;
+    } catch (e) { return null; }
+  }
+  function simpanPending(p) {
+    try {
+      if (p) localStorage.setItem(PENDING_KEY, JSON.stringify(p));
+      else localStorage.removeItem(PENDING_KEY);
+    } catch (e) {}
+  }
+  function bersihkanPending() {
+    simpanPending(null);
+    kirimKeSw({ type: 'pintaru-push-pending-clear' });
+  }
+  function ambilPendingDariCache() {
+    if (!('caches' in window)) return;
+    caches.match('__pintaru_push_pending__').then(function (res) {
+      return res ? res.json() : null;
+    }).then(function (p) {
+      if (p && (p.subscription || p.perluDaftarUlang)) simpanPending(p);
+    }).catch(function () {});
+  }
+  function kirimKeSw(msg) {
+    try {
+      var tujuan = (navigator.serviceWorker &&
+        (navigator.serviceWorker.controller ||
+         (swReg && swReg.active))) || null;
+      if (tujuan) tujuan.postMessage(msg);
+    } catch (e) {}
+  }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', function (e) {
+      if (e.data && e.data.type === 'pintaru-push-pending' &&
+          e.data.pending) {
+        simpanPending(e.data.pending);
+      }
+    });
+  }
+
+  /* Jembatan aplikasi (iframe nested) <-> shell.
+     Hanya origin aplikasi Apps Script yang diterima:
+     https://<acak>-script.googleusercontent.com (aplikasi nested)
+     dan https://script.google.com (wrapper, bila ia yang mengirim).
+     Balasan dikirim ke e.source dengan targetOrigin e.origin —
+     bukan jendela wrapper / '*'. id dan nonce permintaan
+     diteruskan apa adanya pada balasan. */
+  var ORIGIN_SAH = /^https:\/\/(?:[a-z0-9-]+-script\.googleusercontent\.com|script\.google\.com)$/;
   window.addEventListener('message', function (e) {
-    if (!e.data || e.source !== app.contentWindow) return;
+    if (!e.data || typeof e.data !== 'object' || !e.source ||
+        !ORIGIN_SAH.test(e.origin || '')) return;
     var d = e.data;
-    if (d.type === 'pintaru-ready') { hideSplash(); return; }
+    if (d.type === 'pintaru-ready') {
+      siap = true;
+      hideSplash();
+      var pending = bacaPending();
+      if (pending) {
+        try {
+          e.source.postMessage(
+            { type: 'pintaru-push-pending', pending: pending }, e.origin);
+        } catch (err) {}
+      }
+      return;
+    }
     if (d.type === 'pintaru-badge') {
-      /* v72 Bab 17-21: badge angka di ikon PWA */
+      /* badge angka di ikon PWA; jumlah terakhir disimpan dan
+         disinkronkan ke SW agar push berikutnya menambah, bukan
+         menimpa jadi 1 */
       var n = Math.max(0, Math.min(999, parseInt(d.count, 10) || 0));
+      try { localStorage.setItem('pintaru-badge-count', String(n)); }
+      catch (err) {}
+      kirimKeSw({ type: 'pintaru-badge-sync', count: n });
       try {
         if (n > 0 && navigator.setAppBadge) navigator.setAppBadge(n);
         else if (navigator.clearAppBadge) navigator.clearAppBadge();
@@ -154,10 +307,15 @@
       return;
     }
     if (d.type !== 'pintaru-shell' || !d.id) return;
+    var sumber = e.source;
+    var originSumber = e.origin;
     var balas = function (hasil) {
       hasil.type = 'pintaru-shell-hasil';
       hasil.id = d.id;
-      try { app.contentWindow.postMessage(hasil, '*'); } catch (err) {}
+      if (typeof d.nonce === 'string' || typeof d.nonce === 'number') {
+        hasil.nonce = d.nonce;
+      }
+      try { sumber.postMessage(hasil, originSumber); } catch (err) {}
     };
     if (d.aksi === 'push-status') {
       if (!('serviceWorker' in navigator) || !('PushManager' in window) ||
@@ -168,7 +326,9 @@
         return reg.pushManager.getSubscription();
       }).then(function (sub) {
         balas({ ok: true, izin: Notification.permission,
-                terdaftar: !!sub });
+                terdaftar: !!sub, pending: bacaPending(),
+                endpoint: sub ? sub.endpoint : '',
+                subscription: sub ? sub.toJSON() : null });
       }).catch(function () { balas({ ok: false, alasan: 'gagal' }); });
     } else if (d.aksi === 'push-subscribe') {
       if (!('serviceWorker' in navigator) || !('PushManager' in window) ||
@@ -183,29 +343,48 @@
         }
         return regSiap().then(function (reg) {
           return reg.pushManager.getSubscription().then(function (lama) {
-            if (lama) return lama;
-            return reg.pushManager.subscribe({
-              userVisibleOnly: true,
-              applicationServerKey: b64urlKeBytes(String(d.publik))
-            });
+            var kunciBaru = b64urlKeBytes(String(d.publik));
+            var daftar = function () {
+              return reg.pushManager.subscribe({
+                userVisibleOnly: true, applicationServerKey: kunciBaru });
+            };
+            if (!lama) return daftar();
+            var kunciLama = lama.options &&
+              lama.options.applicationServerKey;
+            if (!kunciLama) return lama.unsubscribe().then(daftar);
+            var a = new Uint8Array(kunciLama), sama = a.length === kunciBaru.length;
+            for (var i = 0; sama && i < a.length; i++) {
+              if (a[i] !== kunciBaru[i]) sama = false;
+            }
+            return sama ? lama : lama.unsubscribe().then(daftar);
           });
         });
       }).then(function (sub) {
         if (!sub) return;
+        var pending = bacaPending();
+        if (pending && pending.subscription &&
+            pending.subscription.endpoint === sub.endpoint) {
+          bersihkanPending();
+        }
         balas({ ok: true, subscription: sub.toJSON() });
       }).catch(function () { balas({ ok: false, alasan: 'gagal' }); });
     } else if (d.aksi === 'push-unsubscribe') {
       regSiap().then(function (reg) {
         return reg.pushManager.getSubscription();
       }).then(function (sub) {
+        bersihkanPending();
         if (!sub) { balas({ ok: true, endpoint: '' }); return; }
         var endpoint = sub.endpoint;
         return sub.unsubscribe().then(function () {
           balas({ ok: true, endpoint: endpoint });
         });
       }).catch(function () { balas({ ok: false, alasan: 'gagal' }); });
+    } else {
+      balas({ ok: false, alasan: 'aksi-tidak-dikenal' });
     }
   });
+
+  muatIframe(menuAktif);
 })();
 </script>
 </body>
