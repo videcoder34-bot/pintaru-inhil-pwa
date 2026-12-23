@@ -25,7 +25,7 @@
 <script>
 (function () {
   'use strict';
-  /* v84 callback OAuth non-Apps Script. Hanya meneruskan code+state
+  /* v85 callback OAuth non-Apps Script. Hanya meneruskan code+state
      (atau error+state) yang formatnya sah ke /exec Pintaru Inhil,
      tanpa cookie agar perutean authuser multi-akun Google tidak
      terjadi. Tidak menyimpan apa pun; code dibersihkan dari URL. */
@@ -51,11 +51,21 @@
     cadangan.classList.remove('sembunyi');
   }
   function sinyal() {
-    /* Sinyal selesai ke aplikasi pembuka, TANPA membawa code. */
+    /* v85 audit: sinyal selesai TANPA membawa code, hanya ke origin
+       aplikasi yang dikenal (bukan '*'). Bila opener adalah iframe
+       aplikasi berorigin googleusercontent, sinyal ini memang tidak
+       sampai — polling aplikasi tetap jalur utama penentu selesai. */
+    var origins85 = ['https://pintaru-inhil.blogspot.com',
+      'https://videcoder34-bot.github.io',
+      'https://script.google.com'];
     try {
       if (window.opener) {
-        window.opener.postMessage(
-          { type: 'pintaru-google84-callback' }, '*');
+        origins85.forEach(function (o) {
+          try {
+            window.opener.postMessage(
+              { type: 'pintaru-google84-callback' }, o);
+          } catch (e) {}
+        });
       }
     } catch (e) {}
   }
@@ -86,10 +96,14 @@
           'Login dibatalkan di Google. Tutup jendela ini lalu ' +
           'ulangi Masuk dengan Google bila perlu.', false);
       } else {
-        tampil('Berhasil, kembali ke Pintaru Inhil…',
-          'Jendela ini tertutup otomatis dan aplikasi melanjutkan ' +
-          'login. Bila tidak tertutup, tutup manual lalu kembali ' +
-          'ke jendela aplikasi.', false);
+        /* v85 audit: fetch no-cors tidak membuktikan server
+           menerima/menyetujui hasil login, jadi teksnya netral;
+           aplikasi yang memastikan login selesai atau gagal. */
+        tampil('Hasil login diteruskan…',
+          'Hasil login sudah diteruskan ke Pintaru Inhil dan ' +
+          'jendela ini tertutup otomatis. Aplikasi yang memastikan ' +
+          'login selesai; bila aplikasi menampilkan gagal, ulangi ' +
+          'Masuk dengan Google.', false);
         setTimeout(function () {
           try { window.close(); } catch (e) {}
         }, 900);
