@@ -16,10 +16,8 @@
 <meta name="twitter:description" content="Portal Informasi Tata Ruang Kabupaten Indragiri Hilir.">
 <meta name="twitter:image" content="https://videcoder34-bot.github.io/pintaru-inhil-pwa/icons/icon-512.png">
 <meta name="theme-color" content="#20A2A0">
-<!-- v76 preconnect: TLS ke Apps Script/font tidak serial -->
+<!-- v77 preconnect hanya Apps Script (shell tidak memuat font) -->
 <link rel="preconnect" href="https://script.google.com">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
@@ -117,6 +115,7 @@
   var timerLambat = null;
   var timerFallback = null;
   var timerFailsafe76 = null; /* v76 */
+  var readySekali77 = false; /* v77 dedupe ready per muat iframe */
   function setStatus(t) { if (!sembunyi) status.textContent = t; }
   function batalTimerMuat() {
     if (timerLambat) { clearTimeout(timerLambat); timerLambat = null; }
@@ -136,6 +135,7 @@
   }
   function tampilSplash(t) {
     siap = false;
+    readySekali77 = false; /* v77 muat baru boleh boot-sync lagi */
     sembunyi = false;
     /* batalkan display:none tertunda agar splash yang ditampilkan
        lagi tidak hilang sendiri 600ms kemudian */
@@ -819,10 +819,12 @@
      Origin saja TIDAK cukup: sembarang aplikasi Apps Script lain
      juga berorigin *-script.googleusercontent.com. Pesan hanya
      diterima bila pengirim adalah iframe aplikasi shell sendiri
-     atau keturunannya (aplikasi nested di dalam wrapper):
-       e.source === app.contentWindow, atau
-       e.source.parent === app.contentWindow
-     ditambah origin aplikasi nested googleusercontent. Cabang
+     atau keturunannya: rantai ancestor e.source ditelusuri
+     maks 8 tingkat sampai app.contentWindow (v76, bukti live
+     frame 3 tingkat). Konten GAS asing yang ter-embed DI DALAM
+     aplikasi sendiri ikut lolos sebagai keturunan — permukaan
+     kecil yang dicatat audit v76. Ditambah origin aplikasi
+     nested googleusercontent. Cabang
      script.google.com polos dihapus. Balasan hanya ke e.source
      dengan targetOrigin e.origin terverifikasi itu.
      Pola host ditahan terhadap variasi label Apps Script:
@@ -868,7 +870,9 @@
     if (d.type === 'pintaru-ready') {
       siap = true;
       hideSplash();
-      var pending = bacaPending();
+      var pertama77 = !readySekali77; /* v77 ulangan ready diabaikan */
+      readySekali77 = true;
+      var pending = pertama77 ? bacaPending() : null;
       if (pending) {
         /* pesan lama dipertahankan untuk aplikasi yang belum
            mengenal boot-sync; isinya pending ter-minimisasi +
@@ -880,8 +884,10 @@
             e.origin);
         } catch (err) {}
       }
-      kirimBootSync(e.source, e.origin);
-      tawarkanPembaruan(true); /* tawaran ulang saat aplikasi siap */
+      if (pertama77) {
+        kirimBootSync(e.source, e.origin);
+        tawarkanPembaruan(true); /* tawaran saat aplikasi siap */
+      }
       /* Antrean menu diteruskan FIFO persis urutan klik. */
       var antrean = menuAntrean;
       menuAntrean = [];
