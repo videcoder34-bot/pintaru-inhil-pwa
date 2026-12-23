@@ -16,6 +16,10 @@
 <meta name="twitter:description" content="Portal Informasi Tata Ruang Kabupaten Indragiri Hilir.">
 <meta name="twitter:image" content="https://videcoder34-bot.github.io/pintaru-inhil-pwa/icons/icon-512.png">
 <meta name="theme-color" content="#20A2A0">
+<!-- v76 preconnect: TLS ke Apps Script/font tidak serial -->
+<link rel="preconnect" href="https://script.google.com">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
@@ -112,10 +116,12 @@
   var timerDisplay = null;     /* display:none sesudah fade */
   var timerLambat = null;
   var timerFallback = null;
+  var timerFailsafe76 = null; /* v76 */
   function setStatus(t) { if (!sembunyi) status.textContent = t; }
   function batalTimerMuat() {
     if (timerLambat) { clearTimeout(timerLambat); timerLambat = null; }
     if (timerFallback) { clearTimeout(timerFallback); timerFallback = null; }
+    if (timerFailsafe76) { clearTimeout(timerFailsafe76); timerFailsafe76 = null; }
   }
   function hideSplash() {
     if (sembunyi) return;
@@ -153,6 +159,18 @@
          error browser dan meninggalkan shell */
       if (!siap && navigator.onLine) fallback.style.display = 'block';
     }, 9000);
+    /* v76 FAILSAFE: bukti live aplikasi selesai di belakang
+       splash karena kabar ready tertolak/dihilang. Splash
+       shell tidak boleh menahan layar tanpa batas: 20 dtk
+       sesudah muat dimulai, sembunyikan splash (splash/
+       login/dashboard aplikasi sendiri yang tampil).
+       'siap' TIDAK dipalsukan: ready yang tiba sesudahnya
+       tetap memproses pending/antrean menu seperti biasa.
+       Offline tetap ditahan (tidak ada yang bisa tampil). */
+    timerFailsafe76 = setTimeout(function () {
+      timerFailsafe76 = null;
+      if (!siap && navigator.onLine) hideSplash();
+    }, 20000);
   }
   function muatIframe(menu, pesan) {
     menuAktif = menuSah(menu);
@@ -817,9 +835,24 @@
     /^https:\/\/(?:[a-z0-9_-]+\.)*(?:[a-z0-9_-]+-)?script\.googleusercontent\.com$/;
   function sumberSah(e) {
     if (!bridgeAktif || !e.source || !app.contentWindow) return false;
-    if (e.source === app.contentWindow) return true;
-    try { return e.source.parent === app.contentWindow; }
-    catch (err) { return false; }
+    /* v76: rantai ancestor penuh (maks 8 tingkat). Bukti live:
+       aplikasi berjalan 3 tingkat di bawah iframe shell
+       (shell > wrapper > perantara > aplikasi), cek parent
+       langsung saja menolak pintaru-ready yang sah sehingga
+       splash stuck padahal aplikasi selesai. Tetap hanya
+       keturunan iframe shell sendiri yang diterima; origin
+       googleusercontent terjangkar dicek pemanggil. */
+    try {
+      var w76 = e.source;
+      for (var i76 = 0; i76 < 8 && w76; i76++) {
+        if (w76 === app.contentWindow) return true;
+        if (w76 === window) return false;
+        var induk76 = w76.parent;
+        if (!induk76 || induk76 === w76) return false;
+        w76 = induk76;
+      }
+      return false;
+    } catch (err) { return false; }
   }
   function idSah(nilai) {
     return (typeof nilai === 'string' && nilai.length > 0 &&
