@@ -62,9 +62,15 @@
   var fallback = document.getElementById('fallback');
   var fallbackLink = document.getElementById('fallbackLink');
 
-  /* Audit v72: shortcut ikon (?menu=...) diteruskan ke aplikasi
-     sebagai EXEC?menu=<allowlist>, BUKAN hash — hash shell hilang
-     di wrapper Apps Script dan tidak sampai ke aplikasi nested.
+  /* Jembatan hanya hidup bila shell adalah jendela teratas.
+     Shell yang di-embed halaman lain tidak menerima perintah
+     apa pun dari iframe-nya (P1-1 audit v74). */
+  var bridgeAktif = false;
+  try { bridgeAktif = window.top === window; } catch (e) { bridgeAktif = false; }
+
+  /* Shortcut ikon (?menu=...) diteruskan ke aplikasi sebagai
+     EXEC?menu=<allowlist> pada muat awal — hash shell hilang di
+     wrapper Apps Script dan tidak sampai ke aplikasi nested.
      'notifikasi' ikut allowlist untuk klik notifikasi push. */
   var MENU = { dashboard: 1, kkrtr: 1, berkas: 1, notifikasi: 1 };
   function menuSah(nilai) {
@@ -80,27 +86,54 @@
   }
   var menuAktif = menuDariUrl(location.href);
   fallbackLink.href = urlExec(menuAktif);
+  /* ?menu= one-shot: strip dari URL shell sesudah dibaca agar
+     reload/klik berikutnya tidak lengket ke menu lama. */
+  try {
+    var urlShell = new URL(location.href);
+    if (urlShell.searchParams.has('menu')) {
+      urlShell.searchParams.delete('menu');
+      history.replaceState(null, '',
+        urlShell.pathname + urlShell.search + urlShell.hash);
+    }
+  } catch (e) {}
 
-  /* Splash: sembunyi utama dari kabar 'pintaru-ready' aplikasi
-     NESTED (iframe googleusercontent di dalam wrapper Apps
-     Script — sumbernya bukan jendela wrapper). Fallback:
-     load wrapper + batas waktu, tapi tidak saat offline. */
+  /* Splash: sembunyi HANYA dari kabar 'pintaru-ready' aplikasi
+     nested (atau klik fallback). Tidak ada timer auto-sembunyi:
+     fallback "Buka langsung" tampil pada 9 detik sementara
+     splash tetap sampai ready — aplikasi yang lambat/error
+     tidak ditampilkan setengah jadi. */
   var siap = false;
   var sembunyi = false;
-  var timerSembunyi = null;
+  var sudahMuat = false;
+  var menuAntrean = [];        /* antrean menu FIFO urutan klik */
+  var fallbackSiapTampil = false;
+  var sumberAplikasi = null;   /* jendela aplikasi terverifikasi */
+  var originAplikasi = '';
+  var timerDisplay = null;     /* display:none sesudah fade */
   var timerLambat = null;
   var timerFallback = null;
   function setStatus(t) { if (!sembunyi) status.textContent = t; }
+  function batalTimerMuat() {
+    if (timerLambat) { clearTimeout(timerLambat); timerLambat = null; }
+    if (timerFallback) { clearTimeout(timerFallback); timerFallback = null; }
+  }
   function hideSplash() {
     if (sembunyi) return;
     sembunyi = true;
-    if (timerSembunyi) { clearTimeout(timerSembunyi); timerSembunyi = null; }
+    batalTimerMuat();
     splash.classList.add('hide');
-    setTimeout(function () { splash.style.display = 'none'; }, 600);
+    if (timerDisplay) clearTimeout(timerDisplay);
+    timerDisplay = setTimeout(function () {
+      timerDisplay = null;
+      splash.style.display = 'none';
+    }, 600);
   }
   function tampilSplash(t) {
     siap = false;
     sembunyi = false;
+    /* batalkan display:none tertunda agar splash yang ditampilkan
+       lagi tidak hilang sendiri 600ms kemudian */
+    if (timerDisplay) { clearTimeout(timerDisplay); timerDisplay = null; }
     splash.style.display = 'flex';
     /* paksa reflow agar transisi opacity berjalan lagi */
     void splash.offsetWidth;
@@ -108,110 +141,339 @@
     if (t) status.textContent = t;
   }
   function jadwalTimerMuat() {
-    if (timerLambat) clearTimeout(timerLambat);
-    if (timerFallback) clearTimeout(timerFallback);
+    batalTimerMuat();
     timerLambat = setTimeout(function () {
       if (!siap) setStatus('Server sedang disiapkan, mohon tunggu…');
     }, 8000);
     timerFallback = setTimeout(function () {
-      if (!siap) fallback.style.display = 'block';
-    }, 15000);
+      timerFallback = null;
+      fallbackSiapTampil = true;
+      /* fallback navigasi keluar tidak ditampilkan saat offline:
+         membuka /exec tanpa jaringan hanya mendarat di halaman
+         error browser dan meninggalkan shell */
+      if (!siap && navigator.onLine) fallback.style.display = 'block';
+    }, 9000);
   }
   function muatIframe(menu, pesan) {
     menuAktif = menuSah(menu);
     fallbackLink.href = urlExec(menuAktif);
-    fallback.style.display = navigator.onLine ? 'none' : 'block';
+    if (!bridgeAktif) {
+      /* Shell non-top (di-embed halaman lain): JANGAN muat iframe
+         aplikasi sama sekali — bridge mati, aplikasi di dalam
+         embed tidak bisa diawasi shell, dan sesi/login tidak boleh
+         berjalan di konteks embedder. Tampilkan pesan + tautan
+         membuka shell langsung di jendela teratas. */
+      fallbackLink.target = '_top';
+      fallbackLink.rel = 'noopener';
+      fallbackLink.textContent = 'Buka Pintaru Inhil langsung';
+      tampilSplash('Pintaru Inhil harus dibuka langsung, ' +
+        'tidak melalui halaman lain.');
+      fallback.style.display = 'block';
+      return;
+    }
+    sumberAplikasi = null;
+    originAplikasi = '';
+    fallbackSiapTampil = false;
+    fallback.style.display = 'none';
     tampilSplash(pesan || (navigator.onLine
       ? 'Menyiapkan aplikasi…'
       : 'Tidak ada koneksi internet. Menunggu jaringan…'));
-    if (timerSembunyi) { clearTimeout(timerSembunyi); timerSembunyi = null; }
     jadwalTimerMuat();
+    sudahMuat = true;
     app.src = urlExec(menuAktif);
   }
+  fallbackLink.addEventListener('click', function (e) {
+    if (!navigator.onLine) {
+      /* Offline: jangan navigasi keluar shell ke halaman error. */
+      e.preventDefault();
+      setStatus('Tidak ada koneksi internet. ' +
+        'Tautan langsung dibuka sesudah jaringan kembali.');
+      return;
+    }
+    if (bridgeAktif) hideSplash();
+  });
 
-  if (!navigator.onLine) {
-    setStatus('Tidak ada koneksi internet. Menunggu jaringan…');
-    fallback.style.display = 'block';
+  /* Permintaan menu (shortcut ikon / klik notifikasi): bila
+     aplikasi sudah terbuka & siap, JANGAN reload iframe — kirim
+     'pintaru-menu' agar aplikasi menavigasi dengan guard form
+     kotornya sendiri. Bila masih memuat, antrekan untuk ready.
+     Reload hanya bila iframe belum pernah dimuat. */
+  function kirimKeAplikasi(msg) {
+    if (!sumberAplikasi || !originAplikasi) return false;
+    try { sumberAplikasi.postMessage(msg, originAplikasi); return true; }
+    catch (e) { return false; }
   }
+  function mintaMenu(menu) {
+    var m = menuSah(menu);
+    if (!m) return;
+    if (!bridgeAktif) return; /* embed: tidak ada aplikasi dimuat */
+    if (siap && sumberAplikasi) {
+      kirimKeAplikasi({ type: 'pintaru-menu', menu: m });
+    } else if (sudahMuat) {
+      /* Antre FIFO sesuai urutan klik: klik beruntun sebelum
+         ready semuanya diteruskan berurutan saat ready, bukan
+         hanya klik terakhir. Menu yang sama dengan muat awal
+         sudah diteruskan via EXEC?menu=, jadi klik pertama ke
+         menu itu tidak diantrekan; klik berikutnya (sesudah
+         antrean berisi menu lain) tetap diantrekan. Duplikat
+         berurutan yang sama digabung. */
+      var terakhir = menuAntrean.length
+        ? menuAntrean[menuAntrean.length - 1] : menuAktif;
+      if (m !== terakhir && menuAntrean.length < 20) {
+        menuAntrean.push(m);
+      }
+    } else {
+      muatIframe(m, 'Membuka ' + m + '…');
+    }
+  }
+
   window.addEventListener('offline', function () {
     if (siap) return; /* aplikasi sudah jalan: jangan ganggu */
-    if (timerSembunyi) { clearTimeout(timerSembunyi); timerSembunyi = null; }
     setStatus('Koneksi terputus. Menunggu jaringan…');
-    fallback.style.display = 'block';
+    /* sembunyikan fallback navigasi keluar selama offline
+       (shell top); pada embed tautan tetap terlihat tetapi
+       kliknya ditahan handler fallback saat offline */
+    if (bridgeAktif) fallback.style.display = 'none';
   });
   window.addEventListener('online', function () {
+    if (!bridgeAktif) {
+      setStatus('Pintaru Inhil harus dibuka langsung, ' +
+        'tidak melalui halaman lain.');
+      return;
+    }
     /* Muat ulang iframe HANYA bila aplikasi belum siap; bila sudah
        siap, reload akan membuang pekerjaan user. */
     if (!siap) muatIframe(menuAktif, 'Koneksi kembali. Memuat aplikasi…');
   });
   app.addEventListener('load', function () {
     /* load = wrapper Apps Script selesai, aplikasi nested belum
-       tentu siap; kabar ready yang menentukan. Ini hanya fallback
-       bila kabar ready tidak pernah datang. */
+       tentu siap; kabar ready yang menentukan splash hilang.
+       Shell non-top tidak pernah memuat iframe (lihat muatIframe),
+       jadi tidak ada cabang embed di sini. */
     if (siap) return;
     setStatus('Hampir selesai…');
-    if (timerSembunyi) clearTimeout(timerSembunyi);
-    timerSembunyi = setTimeout(function () {
-      timerSembunyi = null;
-      if (!siap && navigator.onLine) hideSplash();
-      else if (!siap) fallback.style.display = 'block';
-    }, 5000);
   });
 
   /* launch_handler focus-existing: shortcut saat aplikasi sudah
-     terbuka dikirim ke sini; navigasikan iframe ke menu tujuan
-     tanpa membuka jendela kedua. */
-  if ('launchQueue' in window && window.launchQueue.setConsumer) {
+     terbuka dikirim ke sini; teruskan sebagai pesan menu (guard
+     form kotor di aplikasi), bukan reload iframe. */
+  if (bridgeAktif && 'launchQueue' in window &&
+      window.launchQueue.setConsumer) {
     try {
       window.launchQueue.setConsumer(function (params) {
         var m = params && params.targetURL ? menuDariUrl(params.targetURL) : '';
-        if (m) muatIframe(m, 'Membuka ' + m + '…');
+        if (m) mintaMenu(m);
       });
     } catch (e) {}
   }
 
   var swReg = null;
   var swGagal = false;
+  var swDaftarPada = 0;       /* awal register, untuk vonis gagal */
+  var penungguSw = [];        /* reject regSiap saat SW vonis gagal */
+  var pembaruanTersedia = false;
+  var pembaruanDiminta = false; /* skipWaiting diminta shell/user */
+  var tawarTerakhir = 0;
+  var cekUpdateTerakhir = 0;
+  var SW_SIAP_TIMEOUT_MS = 15000;
   function kabarSwGagal() {
+    if (swReg && swReg.active) return; /* SW lama masih melayani */
     swGagal = true;
-    if (!siap && navigator.onLine) {
+    var daftar = penungguSw; penungguSw = [];
+    daftar.forEach(function (tolak) { tolak(new Error('sw-gagal')); });
+    if (bridgeAktif && !siap && navigator.onLine) {
       setStatus('Mode offline & notifikasi tidak tersedia di perangkat ini. Aplikasi tetap dimuat…');
     }
   }
-  if ('serviceWorker' in navigator) {
+  function swTampakGagal() {
+    /* Vonis jujur: register sudah berjalan melewati batas siap
+       tanpa SW aktif/installing/waiting = gagal, bukan 'menunggu'
+       tanpa batas (install gagal tidak menggantung 120 dtk). */
+    if (swGagal) return true;
+    return !!(swDaftarPada &&
+      Date.now() - swDaftarPada > SW_SIAP_TIMEOUT_MS &&
+      !(swReg && (swReg.active || swReg.installing || swReg.waiting)));
+  }
+  function terapkanPembaruan() {
+    if (swReg && swReg.waiting) {
+      try {
+        pembaruanDiminta = true;
+        swReg.waiting.postMessage({ type: 'pintaru-skip-waiting' });
+        return true;
+      } catch (e) { pembaruanDiminta = false; return false; }
+    }
+    return false;
+  }
+  function tawarkanPembaruan(paksa) {
+    if (!pembaruanTersedia || !siap) return;
+    var kini = Date.now();
+    if (!paksa && kini - tawarTerakhir < 30000) return;
+    tawarTerakhir = kini;
+    kirimKeAplikasi({ type: 'pintaru-pembaruan-tersedia' });
+  }
+  function tanganiPembaruanTersedia() {
+    /* SW baru menunggu: kabarkan ke aplikasi (terlihat, bukan
+       diam-diam menunggu tanpa batas). Bila aplikasi belum siap
+       (masih splash/login belum jalan), aktifkan terkendali
+       sekarang. Bila aplikasi sedang dipakai, aplikasi/user yang
+       memutuskan lewat aksi 'terapkan-pembaruan'; tawaran diulang
+       pada ready/fokus/visibility selama belum diterapkan. */
+    pembaruanTersedia = true;
+    if (!siap) {
+      setStatus('Pembaruan aplikasi tersedia, diterapkan…');
+      terapkanPembaruan();
+    } else {
+      tawarkanPembaruan(true);
+    }
+  }
+  function cekPembaruanSw(paksa) {
+    /* Tawaran ulang dulu: pembaruan yang sudah menunggu tidak
+       boleh hilang hanya karena aplikasi melewatkan kabar pertama. */
+    tawarkanPembaruan(false);
+    if (!swReg) return;
+    if (swReg.waiting && navigator.serviceWorker.controller &&
+        !pembaruanTersedia) {
+      tanganiPembaruanTersedia();
+    }
+    var kini = Date.now();
+    if (!paksa && kini - cekUpdateTerakhir < 5 * 60 * 1000) return;
+    cekUpdateTerakhir = kini;
+    try {
+      var p = swReg.update();
+      if (p && p.then) {
+        p.then(function () {
+          if (swReg.waiting && navigator.serviceWorker.controller &&
+              !pembaruanTersedia) {
+            tanganiPembaruanTersedia();
+          }
+        }).catch(function () {});
+      }
+    } catch (e) {}
+  }
+  function awasiPemasangan(worker) {
+    if (!worker || !worker.addEventListener) return;
+    worker.addEventListener('statechange', function () {
+      if (worker.state === 'installed' &&
+          navigator.serviceWorker.controller) {
+        tanganiPembaruanTersedia();
+      } else if (worker.state === 'redundant' &&
+                 !(swReg && swReg.active) &&
+                 !navigator.serviceWorker.controller) {
+        /* Install pertama gagal: ready tidak akan pernah resolve.
+           Vonis gagal sekarang, jangan gantung penunggu. */
+        kabarSwGagal();
+      }
+    });
+  }
+  if (bridgeAktif && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      var diminta = pembaruanDiminta;
+      pembaruanTersedia = false;
+      pembaruanDiminta = false;
+      swGagal = false; /* SW aktif baru terbukti melayani */
+      if (diminta) {
+        /* Reload terkendali: hanya bila aktivasi memang diminta
+           (otomatis sebelum siap, atau persetujuan user/aplikasi
+           lewat terapkan-pembaruan), dan paling sekali per menit
+           agar tidak berputar. Claim pertama / pergantian tanpa
+           permintaan tidak me-reload apa pun. */
+        var boleh = true;
+        try {
+          var terakhir = Number(sessionStorage.getItem(
+            'pintaru-shell-reload-pada')) || 0;
+          if (Date.now() - terakhir < 60000) boleh = false;
+          else sessionStorage.setItem('pintaru-shell-reload-pada',
+            String(Date.now()));
+        } catch (e) {}
+        if (boleh) { location.reload(); return; }
+      }
+      kirimKeAplikasi({ type: 'pintaru-pembaruan-aktif' });
+    });
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('sw.js').then(function (reg) {
+      swDaftarPada = Date.now();
+      /* updateViaCache 'none': sw.js selalu dicek ke jaringan,
+         tidak disajikan dari HTTP cache saat update. */
+      navigator.serviceWorker.register('sw.js',
+        { updateViaCache: 'none' }).then(function (reg) {
         swReg = reg;
-        /* shell baru terpasang: pakai pada pembukaan berikutnya,
-           jangan paksa reload di tengah pekerjaan user (SW juga
-           tidak memaksa aktif — lihat sw.js) */
+        if (reg.active) swGagal = false;
+        awasiPemasangan(reg.installing);
+        awasiPemasangan(reg.waiting);
         reg.addEventListener('updatefound', function () {
-          var baru = reg.installing;
-          if (!baru) return;
-          baru.addEventListener('statechange', function () {
-            if (baru.state === 'installed' &&
-                navigator.serviceWorker.controller) {
-              setStatus('Pembaruan aplikasi siap untuk pembukaan berikutnya.');
-            }
-          });
+          awasiPemasangan(reg.installing);
         });
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          tanganiPembaruanTersedia();
+        }
+        cekPembaruanSw(true);
         ambilPendingDariCache();
+        sinkronBadgeAwal(reg);
       }).catch(kabarSwGagal);
     });
-  } else {
+    window.addEventListener('focus', function () { cekPembaruanSw(false); });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') cekPembaruanSw(false);
+    });
+    setInterval(function () { cekPembaruanSw(false); }, 30 * 60 * 1000);
+  } else if (bridgeAktif) {
     kabarSwGagal();
   }
   function regSiap() {
-    if (swReg) return Promise.resolve(swReg);
-    if (!('serviceWorker' in navigator) || swGagal) {
-      return Promise.reject(new Error('tanpa-sw'));
+    if (swReg && swReg.active) return Promise.resolve(swReg);
+    if (!bridgeAktif || !('serviceWorker' in navigator) ||
+        swTampakGagal()) {
+      return Promise.reject(new Error('sw-gagal'));
     }
+    /* Batas waktu tegas: ready yang tidak resolve (install gagal /
+       SW tidak pernah aktif) divonis gagal sesudah 15 detik, bukan
+       menggantung sampai timeout aplikasi. Hasil subscribe yang
+       telat tetap dihormati lewat pending. */
+    return new Promise(function (resolve, reject) {
+      var selesai = false;
+      var tolak = function (e) {
+        if (selesai) return;
+        selesai = true;
+        clearTimeout(timer);
+        penungguSw = penungguSw.filter(function (f) { return f !== tolak; });
+        reject(e);
+      };
+      var timer = setTimeout(function () {
+        if (swReg && swReg.active) {
+          if (!selesai) { selesai = true; resolve(swReg); }
+          return;
+        }
+        if (!(swReg && (swReg.installing || swReg.waiting))) {
+          kabarSwGagal();
+        }
+        tolak(new Error('sw-timeout'));
+      }, SW_SIAP_TIMEOUT_MS);
+      penungguSw.push(tolak);
+      navigator.serviceWorker.ready.then(function (reg) {
+        swReg = reg;
+        swGagal = false;
+        if (!selesai) {
+          selesai = true;
+          clearTimeout(timer);
+          penungguSw = penungguSw.filter(function (f) {
+            return f !== tolak;
+          });
+          resolve(reg);
+        }
+      }).catch(tolak);
+    });
+  }
+  function regSiapCepat(ms) {
     return Promise.race([
-      navigator.serviceWorker.ready,
-      new Promise(function (_, tolak) {
-        setTimeout(function () { tolak(new Error('sw-timeout')); }, 5000);
+      regSiap().catch(function () { return null; }),
+      new Promise(function (selesai) {
+        setTimeout(function () { selesai(null); }, ms);
       })
-    ]).then(function (reg) { swReg = reg; return reg; });
+    ]);
+  }
+  function alasanGagal(e) {
+    var pesan = e && e.message ? String(e.message) : '';
+    return (pesan === 'sw-gagal' || pesan === 'sw-timeout' ||
+            pesan === 'tanpa-sw') ? 'sw-gagal' : 'gagal';
   }
   function b64urlKeBytes(s) {
     var pad = '='.repeat((4 - s.length % 4) % 4);
@@ -220,35 +482,183 @@
     for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
     return out;
   }
-
-  /* Subscription hasil pushsubscriptionchange disimpan SW sebagai
-     pending; shell meneruskannya ke aplikasi (saat ready dan pada
-     push-status) agar server menyimpan subscription baru. Pending
-     dibersihkan sesudah aplikasi mengonfirmasi lewat
-     push-subscribe dengan endpoint yang sama / unsubscribe. */
-  var PENDING_KEY = 'pintaru-push-pending';
-  function bacaPending() {
-    try {
-      var s = localStorage.getItem(PENDING_KEY);
-      return s ? JSON.parse(s) : null;
-    } catch (e) { return null; }
+  function bytesSama(a, b) {
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
   }
-  function simpanPending(p) {
+  /* Sidik jari kunci VAPID aktual subscription — DEFINISI TETAP
+     v75: SHA-256 hex PENUH (64 karakter) dari raw
+     applicationServerKey, tanpa pemotongan/prefix. Server v75
+     menyamakan definisinya ke definisi shell ini. Semua jalur
+     (push-status, push-subscribe, boot-sync, pending dari shell
+     maupun SW) memakai fungsi yang sama ini. */
+  function sidikKunci(bytes) {
+    if (!bytes || !bytes.length || !window.crypto || !crypto.subtle) {
+      return Promise.resolve('');
+    }
+    return crypto.subtle.digest('SHA-256', bytes).then(function (buf) {
+      var b = new Uint8Array(buf), hex = '';
+      for (var i = 0; i < b.length; i++) {
+        hex += ('0' + b[i].toString(16)).slice(-2);
+      }
+      return hex;
+    }).catch(function () { return ''; });
+  }
+  function sidikDariSub(sub) {
+    var kunci = sub && sub.options && sub.options.applicationServerKey;
+    if (!kunci) return Promise.resolve('');
+    return sidikKunci(new Uint8Array(kunci));
+  }
+  /* Subscription yang dikirim/disimpan hanya endpoint + keys
+     (yang memang dibutuhkan server aplikasi sendiri). */
+  function minimisasiSubscription(json) {
+    if (!json || typeof json.endpoint !== 'string' || !json.endpoint) {
+      return null;
+    }
+    var keys = json.keys || {};
+    if (typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') {
+      return null;
+    }
+    var hasil = {
+      endpoint: json.endpoint,
+      keys: { p256dh: keys.p256dh, auth: keys.auth }
+    };
+    if (json.expirationTime) hasil.expirationTime = json.expirationTime;
+    return hasil;
+  }
+
+  /* Pending subscription (hasil pushsubscriptionchange / hasil
+     subscribe yang belum diakui aplikasi) disimpan shell dan
+     diteruskan ke aplikasi saat ready (boot-sync) dan pada
+     push-status. Aplikasi membersihkannya dengan ack sesudah
+     tersimpan di server. Pending kedaluwarsa 7 hari (auth tidak
+     disimpan lebih lama dari perlu) dan dibersihkan saat
+     logout/ganti akun. */
+  var PENDING_KEY = 'pintaru-push-pending';
+  var PENDING_BERSIH_KEY = 'pintaru-push-pending-bersih-pada';
+  var PENDING_UMUR_MS = 7 * 24 * 60 * 60 * 1000;
+  /* Cache meta SW sendiri (nama sama persis dengan sw.js).
+     Pending auth di Cache Storage tunduk kedaluwarsa 7 hari yang
+     sama seperti localStorage; akses cache SELALU dibatasi cache
+     meta ini, tidak pernah caches.match lintas cache origin. */
+  var META_CACHE = 'pintaru-inhil-shell-meta';
+  var PENDING_CACHE_KEY = './__pintaru_push_pending__';
+  function validasiPending(p) {
+    if (!p || typeof p !== 'object') return null;
+    var waktu = Number(p.waktu) || 0;
+    /* Tolak waktu masa depan: pending bertanggal depan tidak
+       pernah kedaluwarsa menurut hitungan umur dan bisa
+       menghidupkan auth lama tanpa batas. */
+    if (!waktu || waktu > Date.now() ||
+        Date.now() - waktu > PENDING_UMUR_MS) return null;
+    var sub = p.subscription ? minimisasiSubscription(p.subscription) : null;
+    if (!sub && !p.perluDaftarUlang) return null;
+    return {
+      subscription: sub,
+      oldEndpoint: typeof p.oldEndpoint === 'string' ? p.oldEndpoint : '',
+      perluDaftarUlang: !!p.perluDaftarUlang,
+      waktu: waktu,
+      /* hanya sidik format penuh yang dipertahankan */
+      sidikKunciAktual: (typeof p.sidikKunciAktual === 'string' &&
+        /^[0-9a-f]{64}$/.test(p.sidikKunciAktual))
+        ? p.sidikKunciAktual : ''
+    };
+  }
+  function hapusPendingCache() {
+    if (!('caches' in window)) return;
     try {
-      if (p) localStorage.setItem(PENDING_KEY, JSON.stringify(p));
-      else localStorage.removeItem(PENDING_KEY);
+      caches.open(META_CACHE).then(function (cache) {
+        return cache.delete(PENDING_CACHE_KEY);
+      }).catch(function () {});
     } catch (e) {}
   }
+  function bacaPending() {
+    var mentah = null;
+    try { mentah = localStorage.getItem(PENDING_KEY); } catch (e) {}
+    if (!mentah) return null;
+    var p = null;
+    try { p = validasiPending(JSON.parse(mentah)); } catch (e) { p = null; }
+    if (!p) bersihkanPending(); /* kedaluwarsa/rusak: jangan simpan auth */
+    return p;
+  }
+  function simpanPending(p) {
+    var sah = validasiPending(p);
+    try {
+      if (sah) localStorage.setItem(PENDING_KEY, JSON.stringify(sah));
+      else localStorage.removeItem(PENDING_KEY);
+    } catch (e) {}
+    return sah;
+  }
   function bersihkanPending() {
-    simpanPending(null);
+    try {
+      localStorage.removeItem(PENDING_KEY);
+      localStorage.setItem(PENDING_BERSIH_KEY, String(Date.now()));
+    } catch (e) {}
+    /* Hapus langsung dari cache meta sendiri juga, bukan hanya
+       lewat pesan SW: SW bisa belum mengontrol/mati, dan auth
+       pending tidak boleh tertinggal di Cache Storage. */
+    hapusPendingCache();
     kirimKeSw({ type: 'pintaru-push-pending-clear' });
+  }
+  function terimaPending(p) {
+    /* pending lama dari cache/SW tidak boleh menghidupkan lagi
+       pending yang sudah di-ack/dibersihkan */
+    var bersihPada = 0;
+    try {
+      bersihPada = Number(localStorage.getItem(PENDING_BERSIH_KEY)) || 0;
+    } catch (e) {}
+    if (p && Number(p.waktu) && Number(p.waktu) <= bersihPada) {
+      hapusPendingCache(); /* salinan cache basi ikut dibersihkan */
+      return;
+    }
+    if (!validasiPending(p)) {
+      /* Kedaluwarsa / waktu masa depan / rusak: jalur kedaluwarsa
+         membersihkan cache meta, dan pending lokal yang sama-sama
+         kedaluwarsa dibersihkan bacaPending. Pending lokal lain
+         yang masih sah tidak disentuh. */
+      hapusPendingCache();
+      bacaPending();
+      return;
+    }
+    simpanPending(p);
+  }
+  function ackPending(endpoint, selesai) {
+    /* Hanya ack tuntas yang menghapus pending: selesai harus
+       persis true (selesai:false / tanpa selesai diabaikan) dan
+       endpoint wajib terisi serta cocok dengan pending yang
+       disimpan. Ack endpoint kosong tidak menghapus apa pun —
+       pending adalah satu-satunya salinan subscription yang
+       belum tersimpan di server. */
+    if (selesai !== true) return false;
+    if (typeof endpoint !== 'string' || !endpoint) return false;
+    var pending = bacaPending();
+    if (!pending) return false;
+    if (pending.subscription &&
+        pending.subscription.endpoint !== endpoint) {
+      return false; /* ack untuk pending lama, yang baru tetap disimpan */
+    }
+    bersihkanPending();
+    return true;
   }
   function ambilPendingDariCache() {
     if (!('caches' in window)) return;
-    caches.match('__pintaru_push_pending__').then(function (res) {
+    /* Batasi ke cache meta sendiri: caches.match global bisa
+       mengambil entri aplikasi lain di origin yang sama. */
+    caches.open(META_CACHE).then(function (cache) {
+      return cache.match(PENDING_CACHE_KEY);
+    }).then(function (res) {
       return res ? res.json() : null;
     }).then(function (p) {
-      if (p && (p.subscription || p.perluDaftarUlang)) simpanPending(p);
+      if (!p) return;
+      if (!validasiPending(p)) {
+        /* kedaluwarsa 7 hari / masa depan di Cache Storage:
+           bersihkan cache meta, jangan terima */
+        hapusPendingCache();
+        bacaPending();
+        return;
+      }
+      terimaPending(p);
     }).catch(function () {});
   }
   function kirimKeSw(msg) {
@@ -259,62 +669,231 @@
       if (tujuan) tujuan.postMessage(msg);
     } catch (e) {}
   }
-  if ('serviceWorker' in navigator) {
+  if (bridgeAktif && 'serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', function (e) {
-      if (e.data && e.data.type === 'pintaru-push-pending' &&
-          e.data.pending) {
-        simpanPending(e.data.pending);
+      var d = e.data || {};
+      if (d.type === 'pintaru-push-pending' && d.pending) {
+        terimaPending(d.pending);
+      } else if (d.type === 'pintaru-buka-menu') {
+        /* klik notifikasi saat shell terbuka: teruskan ke aplikasi
+           (guard form kotor), jangan navigasi/reload shell */
+        mintaMenu(d.menu || 'notifikasi');
       }
     });
   }
 
-  /* Jembatan aplikasi (iframe nested) <-> shell.
-     Hanya origin aplikasi Apps Script yang diterima:
-     https://<acak>-script.googleusercontent.com (aplikasi nested)
-     dan https://script.google.com (wrapper, bila ia yang mengirim).
-     Balasan dikirim ke e.source dengan targetOrigin e.origin —
-     bukan jendela wrapper / '*'. id dan nonce permintaan
-     diteruskan apa adanya pada balasan. */
-  var ORIGIN_SAH = /^https:\/\/(?:[a-z0-9-]+-script\.googleusercontent\.com|script\.google\.com)$/;
+  /* Badge awal: gabungkan hitungan tersimpan shell
+     (pintaru-badge-count) dan SW (bisa bertambah oleh push saat
+     shell tertutup) — ambil yang terbesar, sinkronkan keduanya.
+     Dilewati bila aplikasi sudah siap (hitungannya otoritatif). */
+  function jepitBadge(n) {
+    return Math.max(0, Math.min(999, parseInt(n, 10) || 0));
+  }
+  function terapkanBadge(n) {
+    try {
+      if (n > 0 && navigator.setAppBadge) navigator.setAppBadge(n);
+      else if (navigator.clearAppBadge) navigator.clearAppBadge();
+    } catch (e) {}
+  }
+  function sinkronBadgeAwal(reg) {
+    var waktuMulai = Date.now();
+    var tujuan = (navigator.serviceWorker &&
+      (navigator.serviceWorker.controller || reg.active)) || null;
+    var lokal = 0;
+    try { lokal = jepitBadge(localStorage.getItem('pintaru-badge-count')); }
+    catch (e) {}
+    if (!tujuan || !window.MessageChannel) return;
+    var kanal = new MessageChannel();
+    var selesai = false;
+    var timer = setTimeout(function () { selesai = true; }, 1000);
+    kanal.port1.onmessage = function (e) {
+      if (selesai) return;
+      selesai = true;
+      clearTimeout(timer);
+      if (siap) return;
+      var dariSw = jepitBadge(e.data && e.data.count);
+      var akhir = Math.max(lokal, dariSw);
+      try { localStorage.setItem('pintaru-badge-count', String(akhir)); }
+      catch (err) {}
+      /* basisSeq+waktuMulai: sinkron awal tidak boleh menimpa
+         increment push yang masuk sesudah hitungan diminta */
+      kirimKeSw({ type: 'pintaru-badge-sync', count: akhir,
+                  waktu: waktuMulai,
+                  basisSeq: (e.data && typeof e.data.seq === 'number')
+                    ? e.data.seq : undefined });
+      terapkanBadge(akhir);
+    };
+    try {
+      tujuan.postMessage({ type: 'pintaru-badge-minta' }, [kanal.port2]);
+    } catch (e) { clearTimeout(timer); }
+  }
+  function sesiBerakhir() {
+    /* logout/ganti akun: pending subscription akun lama tidak
+       boleh diteruskan ke sesi berikutnya */
+    bersihkanPending();
+    try { localStorage.setItem('pintaru-badge-count', '0'); } catch (e) {}
+    kirimKeSw({ type: 'pintaru-badge-sync', count: 0,
+                waktu: Date.now() });
+    terapkanBadge(0);
+  }
+
+  /* Boot-sync ke aplikasi sesudah ready: pending + sidik kunci
+     subscription aktual, agar aplikasi bisa menyimpan pending
+     dan mendeteksi kunci VAPID lama sejak awal. Bila SW belum
+     siap, kirim status menunggu dulu lalu kirim ulang lengkap
+     begitu SW siap (aplikasi tidak memvonis dari status menunggu). */
+  function kirimBootSync(sumber, origin) {
+    var kirim = function (isi) {
+      isi.type = 'pintaru-push-boot-sync';
+      try { sumber.postMessage(isi, origin); } catch (e) {}
+    };
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) ||
+        !('Notification' in window)) {
+      kirim({ ok: false, alasan: 'tidak-didukung', pending: bacaPending() });
+      return;
+    }
+    regSiapCepat(1500).then(function (reg) {
+      if (!reg) {
+        if (swTampakGagal()) {
+          kirim({ ok: false, alasan: 'sw-gagal', pending: bacaPending() });
+          return null;
+        }
+        kirim({ ok: true, status: 'menunggu', menunggu: true,
+                izin: Notification.permission, terdaftar: null,
+                pending: bacaPending(), endpoint: '',
+                subscription: null, sidikKunciAktual: '' });
+        return regSiap().then(function (regPenuh) {
+          return regPenuh.pushManager.getSubscription();
+        }).then(function (sub) {
+          return sidikDariSub(sub).then(function (sidik) {
+            kirim({ ok: true, status: 'siap', menunggu: false,
+                    izin: Notification.permission, terdaftar: !!sub,
+                    pending: bacaPending(),
+                    endpoint: sub ? sub.endpoint : '',
+                    subscription: sub
+                      ? minimisasiSubscription(sub.toJSON()) : null,
+                    sidikKunciAktual: sidik });
+          });
+        }).catch(function (e) {
+          /* Vonis gagal jujur sesudah 'menunggu': aplikasi tidak
+             dibiarkan menunggu boot-sync kedua tanpa batas. */
+          kirim({ ok: false, alasan: alasanGagal(e),
+                  pending: bacaPending() });
+        });
+      }
+      return reg.pushManager.getSubscription().then(function (sub) {
+        return sidikDariSub(sub).then(function (sidik) {
+          kirim({ ok: true, status: 'siap', menunggu: false,
+                  izin: Notification.permission, terdaftar: !!sub,
+                  pending: bacaPending(),
+                  endpoint: sub ? sub.endpoint : '',
+                  subscription: sub
+                    ? minimisasiSubscription(sub.toJSON()) : null,
+                  sidikKunciAktual: sidik });
+        });
+      });
+    }).catch(function (e) {
+      kirim({ ok: false, alasan: alasanGagal(e), pending: bacaPending() });
+    });
+  }
+
+  /* Jembatan aplikasi (iframe nested) <-> shell (P1-1).
+     Origin saja TIDAK cukup: sembarang aplikasi Apps Script lain
+     juga berorigin *-script.googleusercontent.com. Pesan hanya
+     diterima bila pengirim adalah iframe aplikasi shell sendiri
+     atau keturunannya (aplikasi nested di dalam wrapper):
+       e.source === app.contentWindow, atau
+       e.source.parent === app.contentWindow
+     ditambah origin aplikasi nested googleusercontent. Cabang
+     script.google.com polos dihapus. Balasan hanya ke e.source
+     dengan targetOrigin e.origin terverifikasi itu.
+     Pola host ditahan terhadap variasi label Apps Script:
+     '<id>-script', 'n-<id>-script', label bertitik/underscore,
+     dan 'script' tanpa prefix — tetapi tetap terjangkar penuh
+     ke googleusercontent.com (bukan *.googleusercontent.com
+     bebas, bukan akhiran domain lain). Pemeriksaan keturunan
+     iframe sendiri di atas tetap penjaga utamanya. */
+  var ORIGIN_APP =
+    /^https:\/\/(?:[a-z0-9_-]+\.)*(?:[a-z0-9_-]+-)?script\.googleusercontent\.com$/;
+  function sumberSah(e) {
+    if (!bridgeAktif || !e.source || !app.contentWindow) return false;
+    if (e.source === app.contentWindow) return true;
+    try { return e.source.parent === app.contentWindow; }
+    catch (err) { return false; }
+  }
+  function idSah(nilai) {
+    return (typeof nilai === 'string' && nilai.length > 0 &&
+            nilai.length <= 128) ||
+           (typeof nilai === 'number' && isFinite(nilai));
+  }
   window.addEventListener('message', function (e) {
-    if (!e.data || typeof e.data !== 'object' || !e.source ||
-        !ORIGIN_SAH.test(e.origin || '')) return;
+    if (!e.data || typeof e.data !== 'object' ||
+        !ORIGIN_APP.test(e.origin || '') || !sumberSah(e)) return;
     var d = e.data;
+    sumberAplikasi = e.source;
+    originAplikasi = e.origin;
     if (d.type === 'pintaru-ready') {
       siap = true;
       hideSplash();
       var pending = bacaPending();
       if (pending) {
+        /* pesan lama dipertahankan untuk aplikasi yang belum
+           mengenal boot-sync; isinya pending ter-minimisasi +
+           sidik kunci pending itu sendiri */
         try {
           e.source.postMessage(
-            { type: 'pintaru-push-pending', pending: pending }, e.origin);
+            { type: 'pintaru-push-pending', pending: pending,
+              sidikKunciAktual: pending.sidikKunciAktual || '' },
+            e.origin);
         } catch (err) {}
       }
+      kirimBootSync(e.source, e.origin);
+      tawarkanPembaruan(true); /* tawaran ulang saat aplikasi siap */
+      /* Antrean menu diteruskan FIFO persis urutan klik. */
+      var antrean = menuAntrean;
+      menuAntrean = [];
+      antrean.forEach(function (m) {
+        kirimKeAplikasi({ type: 'pintaru-menu', menu: m });
+      });
       return;
     }
     if (d.type === 'pintaru-badge') {
       /* badge angka di ikon PWA; jumlah terakhir disimpan dan
          disinkronkan ke SW agar push berikutnya menambah, bukan
          menimpa jadi 1 */
-      var n = Math.max(0, Math.min(999, parseInt(d.count, 10) || 0));
+      var n = jepitBadge(d.count);
       try { localStorage.setItem('pintaru-badge-count', String(n)); }
       catch (err) {}
-      kirimKeSw({ type: 'pintaru-badge-sync', count: n });
-      try {
-        if (n > 0 && navigator.setAppBadge) navigator.setAppBadge(n);
-        else if (navigator.clearAppBadge) navigator.clearAppBadge();
-      } catch (err) {}
+      kirimKeSw({ type: 'pintaru-badge-sync', count: n,
+                  waktu: Date.now() });
+      terapkanBadge(n);
       return;
     }
-    if (d.type !== 'pintaru-shell' || !d.id) return;
+    if (d.type === 'pintaru-push-pending-ack') {
+      ackPending(typeof d.endpoint === 'string' ? d.endpoint : '',
+                 d.selesai);
+      return;
+    }
+    if (d.type === 'pintaru-sesi-berakhir' ||
+        d.type === 'pintaru-logout' ||
+        d.type === 'pintaru-ganti-akun') {
+      sesiBerakhir();
+      return;
+    }
+    if (d.type === 'pintaru-terapkan-pembaruan') {
+      terapkanPembaruan();
+      return;
+    }
+    if (d.type !== 'pintaru-shell' || !idSah(d.id)) return;
     var sumber = e.source;
     var originSumber = e.origin;
+    /* Korelasi balasan hanya lewat id permintaan. Nonce bridge
+       dihapus (audit v74): shell tidak menerbitkan/menyimpan
+       nonce, jadi meneruskannya apa adanya tidak membuktikan
+       apa pun — aplikasi mencocokkan balasan dengan id. */
     var balas = function (hasil) {
       hasil.type = 'pintaru-shell-hasil';
       hasil.id = d.id;
-      if (typeof d.nonce === 'string' || typeof d.nonce === 'number') {
-        hasil.nonce = d.nonce;
-      }
       try { sumber.postMessage(hasil, originSumber); } catch (err) {}
     };
     if (d.aksi === 'push-status') {
@@ -322,14 +901,31 @@
           !('Notification' in window)) {
         balas({ ok: false, alasan: 'tidak-didukung' }); return;
       }
-      regSiap().then(function (reg) {
-        return reg.pushManager.getSubscription();
-      }).then(function (sub) {
-        balas({ ok: true, izin: Notification.permission,
-                terdaftar: !!sub, pending: bacaPending(),
-                endpoint: sub ? sub.endpoint : '',
-                subscription: sub ? sub.toJSON() : null });
-      }).catch(function () { balas({ ok: false, alasan: 'gagal' }); });
+      /* Jawab cepat walau SW belum siap: status 'menunggu'
+         (terdaftar:null), bukan vonis tidak terdaftar. */
+      regSiapCepat(1500).then(function (reg) {
+        if (!reg) {
+          if (swTampakGagal()) balas({ ok: false, alasan: 'sw-gagal' });
+          else balas({ ok: true, status: 'menunggu', menunggu: true,
+                       izin: Notification.permission, terdaftar: null,
+                       pending: bacaPending(), endpoint: '',
+                       subscription: null, sidikKunciAktual: '' });
+          return null;
+        }
+        return reg.pushManager.getSubscription().then(function (sub) {
+          return sidikDariSub(sub).then(function (sidik) {
+            balas({ ok: true, status: 'siap', menunggu: false,
+                    izin: Notification.permission, terdaftar: !!sub,
+                    pending: bacaPending(),
+                    endpoint: sub ? sub.endpoint : '',
+                    subscription: sub
+                      ? minimisasiSubscription(sub.toJSON()) : null,
+                    sidikKunciAktual: sidik });
+          });
+        });
+      }).catch(function (e) {
+        balas({ ok: false, alasan: alasanGagal(e) });
+      });
     } else if (d.aksi === 'push-subscribe') {
       if (!('serviceWorker' in navigator) || !('PushManager' in window) ||
           !('Notification' in window) || !d.publik) {
@@ -352,39 +948,65 @@
             var kunciLama = lama.options &&
               lama.options.applicationServerKey;
             if (!kunciLama) return lama.unsubscribe().then(daftar);
-            var a = new Uint8Array(kunciLama), sama = a.length === kunciBaru.length;
-            for (var i = 0; sama && i < a.length; i++) {
-              if (a[i] !== kunciBaru[i]) sama = false;
-            }
-            return sama ? lama : lama.unsubscribe().then(daftar);
+            /* kunci beda (rotasi VAPID): unsubscribe lama, daftar ulang */
+            return bytesSama(new Uint8Array(kunciLama), kunciBaru)
+              ? lama : lama.unsubscribe().then(daftar);
           });
         });
       }).then(function (sub) {
         if (!sub) return;
-        var pending = bacaPending();
-        if (pending && pending.subscription &&
-            pending.subscription.endpoint === sub.endpoint) {
-          bersihkanPending();
-        }
-        balas({ ok: true, subscription: sub.toJSON() });
-      }).catch(function () { balas({ ok: false, alasan: 'gagal' }); });
+        var ringkas = minimisasiSubscription(sub.toJSON());
+        return sidikDariSub(sub).then(function (sidik) {
+          /* Hasil subscribe disimpan pending sampai aplikasi ack:
+             hasil telat (aplikasi sudah timeout/berpindah) tetap
+             diteruskan pada boot-sync berikutnya, tidak hilang. */
+          simpanPending({
+            subscription: ringkas, oldEndpoint: '',
+            perluDaftarUlang: false, waktu: Date.now(),
+            sidikKunciAktual: sidik
+          });
+          balas({ ok: true, izin: 'granted',
+                  endpoint: sub.endpoint, subscription: ringkas,
+                  sidikKunciAktual: sidik });
+        });
+      }).catch(function (e) {
+        balas({ ok: false, alasan: alasanGagal(e) });
+      });
     } else if (d.aksi === 'push-unsubscribe') {
       regSiap().then(function (reg) {
         return reg.pushManager.getSubscription();
       }).then(function (sub) {
-        bersihkanPending();
-        if (!sub) { balas({ ok: true, endpoint: '' }); return; }
+        if (!sub) {
+          bersihkanPending();
+          balas({ ok: true, endpoint: '' });
+          return null;
+        }
         var endpoint = sub.endpoint;
         return sub.unsubscribe().then(function () {
+          bersihkanPending();
           balas({ ok: true, endpoint: endpoint });
         });
-      }).catch(function () { balas({ ok: false, alasan: 'gagal' }); });
+      }).catch(function (e) {
+        balas({ ok: false, alasan: alasanGagal(e) });
+      });
+    } else if (d.aksi === 'push-pending-ack') {
+      balas({ ok: true,
+              dibersihkan: ackPending(
+                typeof d.endpoint === 'string' ? d.endpoint : '',
+                d.selesai) });
+    } else if (d.aksi === 'sesi-berakhir') {
+      sesiBerakhir();
+      balas({ ok: true });
+    } else if (d.aksi === 'terapkan-pembaruan') {
+      balas({ ok: true, adaPembaruan: terapkanPembaruan() });
     } else {
       balas({ ok: false, alasan: 'aksi-tidak-dikenal' });
     }
   });
 
-  muatIframe(menuAktif);
+  /* launchQueue bisa mendahului baris ini dan sudah memuat menu
+     shortcut; jangan timpa muatan itu dengan menu awal URL. */
+  if (!sudahMuat) muatIframe(menuAktif);
 })();
 </script>
 </body>

@@ -33,7 +33,7 @@
   "launch_handler": {
     "client_mode": [
       "focus-existing",
-      "navigate-existing"
+      "navigate-new"
     ]
   },
   "name": "Pintaru Inhil",
@@ -45,6 +45,7 @@
       "description": "Buka daftar KKRTR",
       "icons": [
         {
+          "purpose": "any",
           "sizes": "192x192",
           "src": "icons/icon-192.png",
           "type": "image/png"
@@ -58,8 +59,9 @@
       "description": "Buka galeri berkas",
       "icons": [
         {
+          "purpose": "any",
           "sizes": "192x192",
-          "src": "icons/icon-maskable-192.png",
+          "src": "icons/icon-192.png",
           "type": "image/png"
         }
       ],
@@ -71,8 +73,9 @@
       "description": "Buka dashboard",
       "icons": [
         {
-          "sizes": "180x180",
-          "src": "icons/apple-touch-icon.png",
+          "purpose": "any",
+          "sizes": "192x192",
+          "src": "icons/icon-192.png",
           "type": "image/png"
         }
       ],

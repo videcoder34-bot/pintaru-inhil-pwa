@@ -6,7 +6,22 @@
 // badge push menambah hitungan tersimpan, klik notifikasi
 // menavigasi ke ?menu=notifikasi, subscription baru disimpan
 // pending untuk disinkronkan shell/aplikasi.
-const CACHE = 'pintaru-inhil-shell-v5';
+// Audit v74: cache navigasi hanya pathname shell (./ dan
+// ./index.html); SW baru tidak menunggu tanpa batas (skipWaiting
+// terkendali dari shell + langsung aktif bila tidak ada jendela);
+// klik notifikasi mem-postMessage klien shell terbuka (guard form
+// kotor di aplikasi); pending pushsubscriptionchange
+// ter-minimisasi + fingerprint kunci.
+// Audit v75: cache shell-v7; handler pesan memeriksa pengirim
+// (hanya jendela shell dalam scope); badge increment
+// terserialisasi + seq/waktu anti sinkron basi menimpa increment;
+// klik notifikasi memilih klien shell yang benar (pathname shell,
+// fokus/terlihat dulu); aset/navigasi hanya cache sendiri tanpa
+// ignoreSearch lintas cache origin; pending meta kedaluwarsa
+// 7 hari + tolak waktu masa depan; sidik kunci = SHA-256 hex
+// penuh raw applicationServerKey (definisi shell, server
+// menyamakan).
+const CACHE = 'pintaru-inhil-shell-v7';
 const PREFIX = 'pintaru-inhil-shell-';
 // Cache meta (hitungan badge + pending subscription) bukan aset
 // shell; jangan ikut terhapus saat versi cache shell berganti.
@@ -31,16 +46,66 @@ const SHELL = [
 const SHELL_PATHS = new Set(
   SHELL.map((p) => new URL(p, self.registration.scope).pathname)
 );
+// Navigasi yang boleh di-cache hanya shell itu sendiri; navigasi
+// same-origin lain tidak disimpan dan tidak dilayani dari cache.
+const NAV_PATHS = new Set([
+  new URL('./', self.registration.scope).pathname,
+  new URL('./index.html', self.registration.scope).pathname
+]);
+
+// Klien shell yang sah: jendela same-origin dalam scope yang
+// pathname-nya persis shell (./ atau ./index.html, query ?menu=
+// boleh). Halaman lain di origin/scope yang sama bukan shell.
+function urlShellSah(nilai) {
+  try {
+    const u = new URL(nilai);
+    return u.origin === self.location.origin &&
+      u.href.startsWith(self.registration.scope) &&
+      NAV_PATHS.has(u.pathname);
+  } catch (e) { return false; }
+}
+function klienShellSah(klien) {
+  return !!(klien && typeof klien.url === 'string' &&
+    urlShellSah(klien.url));
+}
+// Urutan pilihan klien: yang sedang fokus, lalu yang terlihat,
+// lalu sisanya — klik notifikasi/pesan tidak mendarat di jendela
+// shell latar yang salah.
+function urutKlienShell(daftar) {
+  return daftar.filter(klienShellSah).sort((a, b) => {
+    const skor = (k) => (k.focused ? 2 : 0) +
+      (k.visibilityState === 'visible' ? 1 : 0);
+    return skor(b) - skor(a);
+  });
+}
 
 self.addEventListener('install', (event) => {
-  // Tanpa memaksa aktif: SW baru menunggu sampai jendela lama
-  // ditutup, lalu aktif pada pembukaan berikutnya — konsisten
-  // dengan kabar shell "pembaruan siap untuk pembukaan
-  // berikutnya" dan tidak mengganti shell di tengah pekerjaan.
+  // Tidak memaksa aktif di tengah pekerjaan user: shell yang
+  // memutuskan skipWaiting terkendali (saat splash / atas
+  // persetujuan aplikasi) dan mengabarkan pembaruan ke aplikasi.
+  // Bila tidak ada jendela sama sekali, tidak ada yang diganggu —
+  // langsung aktif agar SW baru tidak menunggu tanpa batas.
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(SHELL))
+    caches.open(CACHE)
+      .then((cache) => cache.addAll(SHELL))
+      .then(() => self.clients.matchAll({
+        type: 'window', includeUncontrolled: true
+      }))
+      .then((daftar) => {
+        if (!daftar.length) return self.skipWaiting();
+        return undefined;
+      })
   );
 });
+
+const PENDING_UMUR_MS = 7 * 24 * 60 * 60 * 1000;
+function pendingKedaluwarsa(p) {
+  const waktu = Number(p && p.waktu) || 0;
+  // Kedaluwarsa 7 hari sama seperti localStorage shell; waktu
+  // masa depan ditolak (tidak pernah kedaluwarsa menurut umur).
+  return !waktu || waktu > Date.now() ||
+    Date.now() - waktu > PENDING_UMUR_MS;
+}
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -50,6 +115,11 @@ self.addEventListener('activate', (event) => {
           .filter((k) => k.startsWith(PREFIX) && k !== CACHE && k !== META)
           .map((k) => caches.delete(k))
       ))
+      // Auth pending di cache meta tidak disimpan melewati
+      // kedaluwarsa 7 hari, walau shell tidak pernah dibuka lagi.
+      .then(() => bacaMeta(PENDING_KEY))
+      .then((pending) => (pending && pendingKedaluwarsa(pending)
+        ? hapusMeta(PENDING_KEY) : undefined))
       .then(() => self.clients.claim())
   );
 });
@@ -60,14 +130,18 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (event.request.method !== 'GET') return;
 
-  // Navigasi shell: jaringan dulu; respons segar disimpan ke
-  // kunci kanonis index.html (query ?menu=... tidak membuat
-  // entri baru) agar pembukaan offline berikutnya tetap dapat
-  // shell. Offline: sajikan salinan cache itu.
+  // Navigasi shell (hanya ./ dan ./index.html): jaringan dulu;
+  // respons segar disimpan ke kunci kanonis index.html (query
+  // ?menu=... tidak membuat entri baru) agar pembukaan offline
+  // berikutnya tetap dapat shell. Offline: sajikan salinan itu.
+  // Navigasi same-origin lain: jaringan apa adanya, tanpa cache.
   if (event.request.mode === 'navigate') {
+    if (!NAV_PATHS.has(url.pathname)) return;
     event.respondWith(
       fetch(event.request).then((res) => {
-        if (res && res.ok) {
+        const tipe = res && res.headers &&
+          (res.headers.get('content-type') || '');
+        if (res && res.ok && tipe.indexOf('text/html') !== -1) {
           const copy = res.clone();
           caches.open(CACHE)
             .then((cache) => cache.put('./index.html', copy))
@@ -75,8 +149,12 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       }).catch(() =>
-        caches.match('./index.html', { ignoreSearch: true })
-          .then((hit) => hit || caches.match('./', { ignoreSearch: true }))
+        // Hanya cache shell sendiri, kunci persis tanpa
+        // ignoreSearch: caches.match global bisa menyajikan
+        // entri aplikasi lain di origin yang sama.
+        caches.open(CACHE).then((cache) =>
+          cache.match('./index.html')
+            .then((hit) => hit || cache.match('./')))
       )
     );
     return;
@@ -85,18 +163,25 @@ self.addEventListener('fetch', (event) => {
   // Di luar allowlist shell: jaringan apa adanya, tanpa cache.
   if (!SHELL_PATHS.has(url.pathname)) return;
 
-  // Aset shell: cache dulu, lalu jaringan (dan segarkan cache).
+  // Aset shell: cache dulu, lalu jaringan (dan segarkan cache
+  // pada kunci kanonis tanpa query). Pencarian HANYA di cache
+  // shell sendiri dengan kunci kanonis persis — tanpa
+  // ignoreSearch lintas cache origin, yang bisa mengambil aset
+  // aplikasi lain / varian query lain di origin yang sama.
+  const kunciKanonis = url.origin + url.pathname;
   event.respondWith(
-    caches.match(event.request, { ignoreSearch: true }).then((hit) => {
-      const network = fetch(event.request).then((res) => {
-        if (res && res.ok) {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(event.request, copy));
-        }
-        return res;
-      }).catch(() => hit);
-      return hit || network;
-    })
+    caches.open(CACHE).then((cache) =>
+      cache.match(kunciKanonis).then((hit) => {
+        const network = fetch(event.request).then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            cache.put(new Request(kunciKanonis), copy).catch(() => {});
+          }
+          return res;
+        }).catch(() => hit);
+        if (hit) event.waitUntil(network.catch(() => {}));
+        return hit || network;
+      }))
   );
 });
 
@@ -123,12 +208,64 @@ function jepitBadge(n) {
   return Math.max(0, Math.min(999, parseInt(n, 10) || 0));
 }
 
-// Shell menyinkronkan jumlah badge sebenarnya dari aplikasi dan
-// mengabarkan pending yang sudah tersimpan server.
+// Semua operasi badge (increment push, sinkron dari aplikasi,
+// permintaan hitungan) terserialisasi lewat satu rantai promise
+// agar read-modify-write tidak saling menimpa / dobel saat push
+// datang beruntun. Meta badge membawa seq (naik tiap perubahan
+// di SW) + waktu: sinkron basi dari shell (dibuat sebelum
+// increment push, tiba sesudahnya) tidak menimpa increment —
+// serialisasi saja tidak cukup untuk itu.
+let antrianBadge = Promise.resolve();
+function antreBadge(kerja) {
+  antrianBadge = antrianBadge.then(kerja, kerja);
+  return antrianBadge;
+}
+function metaBadge(meta) {
+  return {
+    count: jepitBadge(meta && meta.count),
+    seq: (meta && typeof meta.seq === 'number') ? meta.seq : 0,
+    waktu: (meta && typeof meta.waktu === 'number') ? meta.waktu : 0
+  };
+}
+
+// Shell menyinkronkan jumlah badge sebenarnya dari aplikasi,
+// meminta hitungan tersimpan saat boot, mengabarkan pending yang
+// sudah tersimpan server, dan menerapkan pembaruan terkendali.
 self.addEventListener('message', (event) => {
+  // Periksa pengirim: hanya jendela shell sah dalam scope yang
+  // boleh memerintah SW (skipWaiting, badge, hapus pending).
+  // Halaman same-origin lain / di luar scope / tanpa sumber
+  // diabaikan seluruhnya.
+  if (!klienShellSah(event.source)) return;
   const d = event.data || {};
-  if (d.type === 'pintaru-badge-sync') {
-    event.waitUntil(simpanMeta(BADGE_KEY, { count: jepitBadge(d.count) }));
+  if (d.type === 'pintaru-skip-waiting') {
+    event.waitUntil(self.skipWaiting());
+  } else if (d.type === 'pintaru-badge-sync') {
+    const count = jepitBadge(d.count);
+    const waktu = (typeof d.waktu === 'number') ? d.waktu : Date.now();
+    const basisSeq = (typeof d.basisSeq === 'number') ? d.basisSeq : null;
+    event.waitUntil(antreBadge(() => bacaMeta(BADGE_KEY).then((meta) => {
+      const kini = metaBadge(meta);
+      // Anti dobel/timpa: sinkron yang dibuat sebelum perubahan
+      // terakhir di SW (waktu lebih lama), atau sinkron awal
+      // yang basis seq-nya sudah dilewati increment, tidak boleh
+      // menurunkan hitungan yang lebih baru.
+      if (waktu < kini.waktu) return undefined;
+      if (basisSeq !== null && basisSeq !== kini.seq &&
+          count < kini.count) return undefined;
+      return simpanMeta(BADGE_KEY, {
+        count, seq: kini.seq + 1, waktu
+      });
+    })));
+  } else if (d.type === 'pintaru-badge-minta') {
+    const port = event.ports && event.ports[0];
+    event.waitUntil(antreBadge(() => bacaMeta(BADGE_KEY).then((meta) => {
+      if (port) {
+        const kini = metaBadge(meta);
+        try { port.postMessage({ count: kini.count, seq: kini.seq }); }
+        catch (e) { /* port tertutup */ }
+      }
+    })));
   } else if (d.type === 'pintaru-push-pending-clear') {
     event.waitUntil(hapusMeta(PENDING_KEY));
   }
@@ -136,64 +273,82 @@ self.addEventListener('message', (event) => {
 
 // v72 Web Push: server mengirim ketukan TANPA payload (tanpa judul/isi/PII).
 // Notifikasi selalu generik; detail hanya di dalam aplikasi sesudah login.
-// Badge: tambahkan 1 ke hitungan terakhir yang disinkronkan
-// aplikasi — jangan timpa jadi 1 bila masih ada yang belum dibaca.
+// Badge: tambahkan 1 ke hitungan tersimpan terakhir (disinkronkan
+// aplikasi / increment push sebelumnya) — jangan timpa jadi 1
+// bila masih ada yang belum dibaca.
 self.addEventListener('push', (event) => {
-  event.waitUntil(
-    bacaMeta(BADGE_KEY).then((meta) => {
-      const berikut = jepitBadge((meta && meta.count) || 0) + 1;
-      const tugas = [
-        self.registration.showNotification('Pintaru Inhil', {
-          body: 'Ada notifikasi baru. Buka aplikasi untuk melihatnya.',
-          icon: 'icons/icon-192.png',
-          badge: 'icons/favicon-32.png',
-          tag: 'pintaru-inhil-notif',
-          renotify: true,
-          data: { url: './?menu=notifikasi' }
-        }),
-        simpanMeta(BADGE_KEY, { count: jepitBadge(berikut) })
-      ];
-      if (self.navigator && self.navigator.setAppBadge) {
-        tugas.push(
-          self.navigator.setAppBadge(jepitBadge(berikut)).catch(() => {})
-        );
-      }
-      return Promise.all(tugas);
-    })
-  );
+  // Increment di dalam antrean serial yang sama dengan sinkron:
+  // push beruntun masing-masing menambah tepat satu.
+  event.waitUntil(antreBadge(() => bacaMeta(BADGE_KEY).then((meta) => {
+    const kini = metaBadge(meta);
+    const berikut = jepitBadge(kini.count + 1);
+    const tugas = [
+      self.registration.showNotification('Pintaru Inhil', {
+        body: 'Ada notifikasi baru. Buka aplikasi untuk melihatnya.',
+        icon: 'icons/icon-192.png',
+        badge: 'icons/favicon-32.png',
+        tag: 'pintaru-inhil-notif',
+        renotify: true,
+        data: { url: './?menu=notifikasi' }
+      }),
+      simpanMeta(BADGE_KEY, {
+        count: berikut, seq: kini.seq + 1, waktu: Date.now()
+      })
+    ];
+    if (self.navigator && self.navigator.setAppBadge) {
+      tugas.push(
+        self.navigator.setAppBadge(berikut).catch(() => {})
+      );
+    }
+    return Promise.all(tugas);
+  })));
 });
 
-// Klik notifikasi: navigasikan jendela shell yang sudah terbuka
-// ke ?menu=notifikasi lalu fokuskan (atau buka jendela baru).
+// Klik notifikasi: bila jendela shell sudah terbuka, fokuskan dan
+// postMessage 'pintaru-buka-menu' — shell meneruskannya ke
+// aplikasi sebagai 'pintaru-menu' agar navigasi melewati guard
+// form kotor, tanpa reload/navigasi shell. Ini juga bekerja
+// pada klik berikutnya saat URL shell sudah ?menu=notifikasi.
+// Navigasi ?menu=... hanya fallback bila tidak ada klien shell.
 // Badge TIDAK dibersihkan membabi buta di sini — notifikasi lain
 // bisa masih belum dibaca; aplikasi menyinkronkan jumlah
 // sebenarnya sesudah terbuka di menu notifikasi.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const scope = self.registration.scope;
+  let menu = 'notifikasi';
   let target = new URL('./?menu=notifikasi', scope).href;
   try {
     const dariData = new URL(
       (event.notification.data && event.notification.data.url) || '',
       scope
     );
-    const menu = dariData.searchParams.get('menu');
+    const menuData = dariData.searchParams.get('menu');
     if (dariData.origin === self.location.origin &&
         dariData.href.startsWith(scope) &&
-        ['dashboard', 'kkrtr', 'berkas', 'notifikasi'].includes(menu)) {
+        ['dashboard', 'kkrtr', 'berkas', 'notifikasi'].includes(menuData)) {
+      menu = menuData;
       target = dariData.href;
     }
   } catch (e) { /* pakai target bawaan */ }
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-      .then((daftar) => {
-        const klien = daftar.find((c) => c.url.startsWith(scope)) || daftar[0];
-        if (klien) {
-          const fokus = () => ('focus' in klien ? klien.focus() : undefined);
-          if ('navigate' in klien && klien.url !== target) {
-            return klien.navigate(target).then(fokus, fokus);
-          }
-          return fokus();
+      .then(async (daftar) => {
+        // Pilih klien shell yang benar: pathname persis shell
+        // dalam scope (bukan sekadar awalan scope), fokus/
+        // terlihat dulu. Coba berurutan; menu hanya dikirim ke
+        // klien yang berhasil difokuskan, agar tidak dobel ke
+        // jendela latar lain.
+        const calon = urutKlienShell(daftar);
+        for (const klien of calon) {
+          try {
+            const hasil = ('focus' in klien)
+              ? await klien.focus() : klien;
+            if (hasil) {
+              klien.postMessage({ type: 'pintaru-buka-menu', menu });
+              return undefined;
+            }
+          } catch (e) { /* coba klien berikutnya */ }
         }
         if (self.clients.openWindow) return self.clients.openWindow(target);
         return undefined;
@@ -201,19 +356,54 @@ self.addEventListener('notificationclick', (event) => {
   );
 });
 
+// Sidik jari kunci VAPID — DEFINISI TETAP v75 sama dengan shell:
+// SHA-256 hex PENUH (64 karakter) dari raw applicationServerKey.
+function sidikKunci(bytes) {
+  if (!bytes || !bytes.length || !self.crypto || !crypto.subtle) {
+    return Promise.resolve('');
+  }
+  return crypto.subtle.digest('SHA-256', bytes).then((buf) => {
+    const b = new Uint8Array(buf);
+    let hex = '';
+    for (let i = 0; i < b.length; i++) {
+      hex += ('0' + b[i].toString(16)).slice(-2);
+    }
+    return hex;
+  }).catch(() => '');
+}
+// Subscription pending hanya endpoint + keys.
+function minimisasiSubscription(json) {
+  if (!json || typeof json.endpoint !== 'string' || !json.endpoint) {
+    return null;
+  }
+  const keys = json.keys || {};
+  if (typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') {
+    return null;
+  }
+  const hasil = {
+    endpoint: json.endpoint,
+    keys: { p256dh: keys.p256dh, auth: keys.auth }
+  };
+  if (json.expirationTime) hasil.expirationTime = json.expirationTime;
+  return hasil;
+}
+
 // Subscription bisa diganti browser (pushsubscriptionchange):
 // daftar ulang dengan kunci yang sama, lalu SIMPAN hasilnya
-// sebagai pending di cache meta + kabarkan ke jendela shell yang
-// terbuka. Shell meneruskannya ke aplikasi (saat ready /
-// push-status) agar subscription baru tersimpan di server —
-// tidak menunggu user membuka Pengaturan > Notifikasi.
+// sebagai pending ter-minimisasi + fingerprint kunci di cache
+// meta dan kabarkan ke jendela shell yang terbuka. Shell
+// meneruskannya ke aplikasi (boot-sync / push-status) agar
+// subscription baru tersimpan di server dan aplikasi bisa
+// mendeteksi kunci lama — tidak menunggu user membuka
+// Pengaturan > Notifikasi. Pending kedaluwarsa 7 hari di shell.
 self.addEventListener('pushsubscriptionchange', (event) => {
   event.waitUntil(
     (async () => {
       let sub = event.newSubscription || null;
-      const kunci = event.oldSubscription &&
-        event.oldSubscription.options &&
-        event.oldSubscription.options.applicationServerKey;
+      const kunci = (sub && sub.options &&
+          sub.options.applicationServerKey) ||
+        (event.oldSubscription && event.oldSubscription.options &&
+          event.oldSubscription.options.applicationServerKey);
       if (!sub && kunci) {
         try {
           sub = await self.registration.pushManager.subscribe({
@@ -222,18 +412,23 @@ self.addEventListener('pushsubscriptionchange', (event) => {
           });
         } catch (e) { sub = null; }
       }
+      const kunciAktual = (sub && sub.options &&
+          sub.options.applicationServerKey) || kunci;
       const pending = {
-        subscription: sub ? sub.toJSON() : null,
+        subscription: sub ? minimisasiSubscription(sub.toJSON()) : null,
         oldEndpoint: (event.oldSubscription &&
           event.oldSubscription.endpoint) || '',
         perluDaftarUlang: !sub,
-        waktu: Date.now()
+        waktu: Date.now(),
+        sidikKunciAktual: kunciAktual
+          ? await sidikKunci(new Uint8Array(kunciAktual)) : ''
       };
       await simpanMeta(PENDING_KEY, pending);
       const daftar = await self.clients.matchAll({
         type: 'window', includeUncontrolled: true
       });
-      daftar.forEach((klien) => {
+      // Pending berisi auth: kabarkan hanya ke klien shell sah.
+      urutKlienShell(daftar).forEach((klien) => {
         try {
           klien.postMessage({ type: 'pintaru-push-pending', pending });
         } catch (e) {}
