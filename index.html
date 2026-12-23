@@ -27,9 +27,20 @@
 <meta name="apple-mobile-web-app-title" content="Pintaru Inhil">
 <meta name="application-name" content="Pintaru Inhil">
 <style>
-  html,body{margin:0;padding:0;height:100%;background:#050505;overflow:hidden}
-  #app{position:fixed;inset:0;width:100%;height:100dvh;border:0;display:block;background:#050505}
-  #splash{position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#050505;color:#fff;font-family:'Poppins',system-ui,sans-serif;transition:opacity .45s ease}
+  /* v94 safe area iPhone: black-translucent + viewport-fit=cover
+     menggambar shell di bawah status bar/Dynamic Island. Iframe
+     digeser keluar safe area keempat sisi (env di iframe
+     lintas-origin iOS = 0, aplikasi tidak bisa sendiri);
+     strip status bar teal menyatu border aplikasi. */
+  html,body{margin:0;padding:0;height:100%;background:#20A2A0;overflow:hidden}
+  #app{position:fixed;top:env(safe-area-inset-top,0px);
+    left:env(safe-area-inset-left,0px);border:0;display:block;
+    width:calc(100% - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));
+    height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+    background:#20A2A0}
+  #splash{position:fixed;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#050505;color:#fff;font-family:'Poppins',system-ui,sans-serif;transition:opacity .45s ease;
+    padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);
+    box-sizing:border-box}
   #splash.hide{opacity:0;pointer-events:none}
   #splash img{width:96px;height:96px;border-radius:24px}
   #splash .name{font-size:22px;font-weight:600;letter-spacing:-.01em}
