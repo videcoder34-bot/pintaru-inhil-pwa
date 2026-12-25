@@ -21,7 +21,7 @@
 // 7 hari + tolak waktu masa depan; sidik kunci = SHA-256 hex
 // penuh raw applicationServerKey (definisi shell, server
 // menyamakan).
-const CACHE = 'pintaru-inhil-shell-v85'; /* v153 */
+const CACHE = 'pintaru-inhil-shell-v86'; /* v154 */
 const PREFIX = 'pintaru-inhil-shell-';
 // Cache meta (hitungan badge + pending subscription) bukan aset
 // shell; jangan ikut terhapus saat versi cache shell berganti.
@@ -37,7 +37,9 @@ const SHELL = [
   './icons/icon-maskable-192.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
-  './icons/favicon-32.png'
+  './icons/favicon-32.png',
+  './login-poster.jpg',
+  './ptr-hand.png'
 ];
 // Allowlist aset shell (pathname absolut terhadap scope): hanya
 // berkas ini yang boleh dilayani/disimpan cache. GET same-origin
@@ -46,6 +48,10 @@ const SHELL = [
 const SHELL_PATHS = new Set(
   SHELL.map((p) => new URL(p, self.registration.scope).pathname)
 );
+// v154 video login: allowlist cache-first sesudah unduh
+// pertama, tidak ikut precache install (770 KB).
+SHELL_PATHS.add(
+  new URL('./login-video.mp4', self.registration.scope).pathname);
 // Navigasi yang boleh di-cache hanya shell itu sendiri; navigasi
 // same-origin lain tidak disimpan dan tidak dilayani dari cache.
 const NAV_PATHS = new Set([
