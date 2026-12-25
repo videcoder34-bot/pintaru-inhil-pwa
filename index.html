@@ -987,8 +987,24 @@
          logout; sesi tetap tersimpan untuk dibuka lagi */
       try { window.close(); } catch (e) {}
       setTimeout(function () {
-        try { location.replace('about:blank'); }
-        catch (e) {}
+        /* v135 layar penutup rapi, bukan about:blank */
+        try {
+          document.body.innerHTML =
+            '<div style="min-height:100dvh;display:flex;' +
+            'flex-direction:column;align-items:center;' +
+            'justify-content:center;gap:14px;' +
+            'background:#0B3B3A;color:#fff;' +
+            'font-family:sans-serif;text-align:center;' +
+            'padding:24px"><h2 style="margin:0">' +
+            'Pintaru Inhil ditutup</h2>' +
+            '<p style="margin:0;opacity:.85">Sesi Anda ' +
+            'tetap masuk.</p>' +
+            '<button onclick="location.reload()" style="' +
+            'background:#20A2A0;color:#fff;border:0;' +
+            'border-radius:999px;padding:12px 28px;' +
+            'font:inherit;font-weight:600;cursor:pointer">' +
+            'Buka lagi</button></div>';
+        } catch (e) {}
       }, 500);
       return;
     }
