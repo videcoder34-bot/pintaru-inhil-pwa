@@ -936,6 +936,62 @@
       terapkanPembaruan();
       return;
     }
+    if (d.type === 'pintaru-muat-ulang-versi') {
+      /* v134 banner versi baru di aplikasi: bersihkan cache
+         shell (meta badge/pending dipertahankan), update SW
+         + skipWaiting bila ada yang menunggu, lalu reload
+         jendela teratas agar shell + iframe /exec benar-benar
+         mengambil versi baru. Batas 3 dtk: reload tetap jalan
+         walau pembersihan/update lambat. */
+      var sudahReload134 = false;
+      var reloadTop134 = function () {
+        if (sudahReload134) return;
+        sudahReload134 = true;
+        location.reload();
+      };
+      setTimeout(reloadTop134, 3000);
+      var tugas134 = [];
+      if ('caches' in window) {
+        tugas134.push(caches.keys().then(function (keys) {
+          return Promise.all(keys.filter(function (k) {
+            return k.indexOf('pintaru-inhil-shell-') === 0 &&
+              k !== META_CACHE;
+          }).map(function (k) { return caches.delete(k); }));
+        }).catch(function () {}));
+      }
+      if (swReg) {
+        try {
+          var p134 = swReg.update();
+          if (p134 && p134.then)
+            tugas134.push(p134.catch(function () {}));
+        } catch (e) {}
+      }
+      Promise.all(tugas134).then(function () {
+        if (swReg && swReg.waiting) {
+          /* controllerchange me-reload terkendali; timer di
+             atas tetap jadi pengaman bila tidak terjadi */
+          pembaruanDiminta = true;
+          try {
+            swReg.waiting.postMessage(
+              { type: 'pintaru-skip-waiting' });
+            setTimeout(reloadTop134, 800);
+            return;
+          } catch (e) { pembaruanDiminta = false; }
+        }
+        reloadTop134();
+      }).catch(reloadTop134);
+      return;
+    }
+    if (d.type === 'pintaru-keluar-aplikasi134') {
+      /* v134 Keluar sidebar: tutup aplikasi PWA tanpa
+         logout; sesi tetap tersimpan untuk dibuka lagi */
+      try { window.close(); } catch (e) {}
+      setTimeout(function () {
+        try { location.replace('about:blank'); }
+        catch (e) {}
+      }, 500);
+      return;
+    }
     if (d.type !== 'pintaru-shell' || !idSah(d.id)) return;
     var sumber = e.source;
     var originSumber = e.origin;
