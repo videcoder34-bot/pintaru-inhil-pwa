@@ -21,7 +21,7 @@
 // 7 hari + tolak waktu masa depan; sidik kunci = SHA-256 hex
 // penuh raw applicationServerKey (definisi shell, server
 // menyamakan).
-const CACHE = 'pintaru-inhil-shell-v108'; /* v176 */
+const CACHE = 'pintaru-inhil-shell-v109'; /* v177 */
 const PREFIX = 'pintaru-inhil-shell-';
 // Cache meta (hitungan badge + pending subscription) bukan aset
 // shell; jangan ikut terhapus saat versi cache shell berganti.
@@ -320,6 +320,8 @@ self.addEventListener('push', (event) => {
         badge: 'icons/favicon-32.png',
         tag: 'pintaru-inhil-notif',
         renotify: true,
+        vibrate: [200, 100, 200], /* v177 */
+        timestamp: Date.now(),
         data: { url: './?menu=notifikasi' }
       }),
       simpanMeta(BADGE_KEY, {
