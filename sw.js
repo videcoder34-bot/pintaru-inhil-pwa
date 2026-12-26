@@ -21,7 +21,7 @@
 // 7 hari + tolak waktu masa depan; sidik kunci = SHA-256 hex
 // penuh raw applicationServerKey (definisi shell, server
 // menyamakan).
-const CACHE = 'pintaru-inhil-shell-v95'; /* v163 */
+const CACHE = 'pintaru-inhil-shell-v96'; /* v164 */
 const PREFIX = 'pintaru-inhil-shell-';
 // Cache meta (hitungan badge + pending subscription) bukan aset
 // shell; jangan ikut terhapus saat versi cache shell berganti.
