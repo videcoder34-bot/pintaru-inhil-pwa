@@ -1,6 +1,6 @@
 // Pintaru Inhil PWA — cache SHELL saja.
 // Aplikasi (/exec Apps Script) dan semua data selalu dari jaringan, tidak pernah di-cache.
-// v72: Web Push tanpa payload + badge ikon.
+// v72 Web Push; v179 payload terenkripsi + badge siluet.
 // Audit v72: cache v5, hapus hanya prefix sendiri, navigasi ikut
 // di-cache, aset hanya allowlist shell, tanpa memaksa SW baru aktif,
 // badge push menambah hitungan tersimpan, klik notifikasi
@@ -21,7 +21,7 @@
 // 7 hari + tolak waktu masa depan; sidik kunci = SHA-256 hex
 // penuh raw applicationServerKey (definisi shell, server
 // menyamakan).
-const CACHE = 'pintaru-inhil-shell-v110'; /* v178 */
+const CACHE = 'pintaru-inhil-shell-v111'; /* v179 */
 const PREFIX = 'pintaru-inhil-shell-';
 // Cache meta (hitungan badge + pending subscription) bukan aset
 // shell; jangan ikut terhapus saat versi cache shell berganti.
@@ -38,6 +38,8 @@ const SHELL = [
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
   './icons/favicon-32.png',
+  './icons/badge-96.png',
+  './icons/icon-notif-256.png',
   './login-poster.jpg',
   './ptr-hand.png'
 ];
@@ -302,8 +304,10 @@ self.addEventListener('message', (event) => {
   }
 });
 
-// v72 Web Push: server mengirim ketukan TANPA payload (tanpa judul/isi/PII).
-// Notifikasi selalu generik; detail hanya di dalam aplikasi sesudah login.
+// v179 Web Push berpayload terenkripsi aes128gcm: judul + isi
+// nyata dari payload; ketukan tanpa payload (baris lama) dan
+// payload rusak tetap fallback generik. Badge siluet transparan
+// (alpha saja dibaca Android) + ikon warna latar transparan.
 // Badge: tambahkan 1 ke hitungan tersimpan terakhir (disinkronkan
 // aplikasi / increment push sebelumnya) — jangan timpa jadi 1
 // bila masih ada yang belum dibaca.
@@ -313,16 +317,35 @@ self.addEventListener('push', (event) => {
   event.waitUntil(antreBadge(() => bacaMeta(BADGE_KEY).then((meta) => {
     const kini = metaBadge(meta);
     const berikut = jepitBadge(kini.count + 1);
+    // v179 isi nyata dari payload terenkripsi (sudah didekripsi
+    // browser); validasi ketat, fallback generik bila kosong.
+    let muatan79 = null;
+    try {
+      muatan79 = event.data ? event.data.json() : null;
+    } catch (e) { muatan79 = null; }
+    const bersih79 = (v, maks) => String(v || '')
+      .replace(/\s+/g, ' ').trim().slice(0, maks);
+    const judul79 = bersih79(muatan79 && muatan79.judul, 90) ||
+      'Pintaru Inhil';
+    const isi79 = bersih79(muatan79 && muatan79.isi, 240) ||
+      'Ada notifikasi baru. Buka aplikasi untuk melihatnya.';
+    const menu79 = ['dashboard', 'kkrtr', 'berkas', 'notifikasi']
+      .includes(muatan79 && muatan79.menu)
+      ? muatan79.menu : 'notifikasi';
+    const tag79 = /^pintaru-inhil-[a-z0-9-]{1,40}$/
+      .test(String((muatan79 && muatan79.tag) || ''))
+      ? muatan79.tag : 'pintaru-inhil-notif';
     const tugas = [
-      self.registration.showNotification('Pintaru Inhil', {
-        body: 'Ada notifikasi baru. Buka aplikasi untuk melihatnya.',
-        icon: 'icons/icon-192.png',
-        badge: 'icons/favicon-32.png',
-        tag: 'pintaru-inhil-notif',
+      self.registration.showNotification(judul79, {
+        body: isi79,
+        icon: 'icons/icon-notif-256.png',
+        badge: 'icons/badge-96.png',
+        tag: tag79,
         renotify: true,
-        vibrate: [200, 100, 200], /* v178 */
+        vibrate: [200, 100, 200], /* v179 */
         timestamp: Date.now(),
-        data: { url: './?menu=notifikasi' }
+        actions: [{ action: 'buka', title: 'Buka' }],
+        data: { url: './?menu=' + menu79 }
       }),
       simpanMeta(BADGE_KEY, {
         count: berikut, seq: kini.seq + 1, waktu: Date.now()
