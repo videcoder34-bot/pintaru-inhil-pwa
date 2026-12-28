@@ -1008,6 +1008,112 @@
       }, 500);
       return;
     }
+
+    /* ===== v240 WebAuthn/passkey di shell (origin github.io).
+       Aplikasi iframe Apps Script meminta lewat jembatan;
+       shell yang menjalankan navigator.credentials dengan
+       RP ID host shell. Kunci privat tidak meninggalkan HP;
+       yang dikirim ke aplikasi hanya hasil publik WebAuthn. */
+    function pk240B64uKeBuf(s) {
+      s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+      while (s.length % 4) s += '=';
+      var bin = atob(s), buf = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++)
+        buf[i] = bin.charCodeAt(i);
+      return buf.buffer;
+    }
+    function pk240BufKeB64u(buf) {
+      var bytes = new Uint8Array(buf), bin = '';
+      bytes.forEach(function (b) {
+        bin += String.fromCharCode(b); });
+      return btoa(bin).replace(/\+/g, '-')
+        .replace(/\//g, '_').replace(/=+$/, '');
+    }
+    function pk240Gagal(e) {
+      var nama = e && e.name ? e.name : '';
+      if (nama === 'NotAllowedError')
+        return 'Sidik jari dibatalkan atau tidak cocok. ' +
+          'Coba lagi, atau masuk dengan Google/password.';
+      if (nama === 'InvalidStateError')
+        return 'Sidik jari perangkat ini sudah terdaftar.';
+      if (nama === 'NotSupportedError')
+        return 'Perangkat ini tidak mendukung sidik jari ' +
+          'untuk aplikasi web.';
+      return 'Sidik jari gagal: ' +
+        (e && e.message ? e.message : nama || 'tidak diketahui');
+    }
+    function tanganiPasskey240(d, balas) {
+      if (!window.PublicKeyCredential ||
+          !navigator.credentials) {
+        balas({ ok: false, didukung: false,
+          pesan: 'Perangkat/browser ini tidak mendukung ' +
+            'sidik jari untuk aplikasi web.' });
+        return;
+      }
+      if (d.aksi === 'passkey-status') {
+        var cek = PublicKeyCredential
+          .isUserVerifyingPlatformAuthenticatorAvailable
+          ? PublicKeyCredential
+              .isUserVerifyingPlatformAuthenticatorAvailable()
+          : Promise.resolve(false);
+        cek.then(function (ada) {
+          balas({ ok: true, didukung: !!ada });
+        }).catch(function () {
+          balas({ ok: true, didukung: false }); });
+        return;
+      }
+      if (d.aksi === 'passkey-create') {
+        navigator.credentials.create({ publicKey: {
+          challenge: pk240B64uKeBuf(d.challenge),
+          rp: { id: d.rpId, name: 'Pintaru Inhil' },
+          user: { id: pk240B64uKeBuf(d.user && d.user.id),
+            name: (d.user && d.user.name) || 'pengguna',
+            displayName: (d.user && d.user.displayName) ||
+              'Pengguna Pintaru Inhil' },
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+          authenticatorSelection: {
+            authenticatorAttachment: 'platform',
+            residentKey: 'required',
+            userVerification: 'required' },
+          attestation: 'none', timeout: 120000,
+          excludeCredentials: (d.excludeCredentials || [])
+            .map(function (id) {
+              return { type: 'public-key',
+                id: pk240B64uKeBuf(id) }; })
+        } }).then(function (cred) {
+          balas({ ok: true, cred: {
+            id: pk240BufKeB64u(cred.rawId),
+            clientDataJSON: pk240BufKeB64u(
+              cred.response.clientDataJSON),
+            attestationObject: pk240BufKeB64u(
+              cred.response.attestationObject) } });
+        }).catch(function (e) {
+          balas({ ok: false, pesan: pk240Gagal(e) }); });
+        return;
+      }
+      if (d.aksi === 'passkey-get') {
+        navigator.credentials.get({ publicKey: {
+          challenge: pk240B64uKeBuf(d.challenge),
+          rpId: d.rpId, allowCredentials: [],
+          userVerification: 'required', timeout: 120000
+        } }).then(function (cred) {
+          balas({ ok: true, cred: {
+            id: pk240BufKeB64u(cred.rawId),
+            clientDataJSON: pk240BufKeB64u(
+              cred.response.clientDataJSON),
+            authenticatorData: pk240BufKeB64u(
+              cred.response.authenticatorData),
+            signature: pk240BufKeB64u(
+              cred.response.signature),
+            userHandle: cred.response.userHandle
+              ? pk240BufKeB64u(cred.response.userHandle) : ''
+          } });
+        }).catch(function (e) {
+          balas({ ok: false, pesan: pk240Gagal(e) }); });
+        return;
+      }
+      balas({ ok: false, pesan: 'Aksi sidik jari tidak dikenal.' });
+    }
     if (d.type !== 'pintaru-shell' || !idSah(d.id)) return;
     var sumber = e.source;
     var originSumber = e.origin;
@@ -1020,6 +1126,9 @@
       hasil.id = d.id;
       try { sumber.postMessage(hasil, originSumber); } catch (err) {}
     };
+    if (d.aksi && d.aksi.indexOf('passkey-') === 0) {
+      tanganiPasskey240(d, balas); return;
+    }
     if (d.aksi === 'push-status') {
       if (!('serviceWorker' in navigator) || !('PushManager' in window) ||
           !('Notification' in window)) {
