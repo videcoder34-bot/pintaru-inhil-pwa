@@ -21,7 +21,7 @@
 // 7 hari + tolak waktu masa depan; sidik kunci = SHA-256 hex
 // penuh raw applicationServerKey (definisi shell, server
 // menyamakan).
-const CACHE = 'pintaru-inhil-shell-v181'; /* v249 */
+const CACHE = 'pintaru-inhil-shell-v182'; /* v250 */
 const PREFIX = 'pintaru-inhil-shell-';
 // Cache meta (hitungan badge + pending subscription) bukan aset
 // shell; jangan ikut terhapus saat versi cache shell berganti.
@@ -329,7 +329,8 @@ self.addEventListener('push', (event) => {
       'Pintaru Inhil';
     const isi79 = bersih79(muatan79 && muatan79.isi, 240) ||
       'Ada notifikasi baru. Buka aplikasi untuk melihatnya.';
-    const menu79 = ['dashboard', 'kkrtr', 'berkas', 'notifikasi']
+    const menu79 = ['dashboard', 'kkrtr', 'berkas', 'notifikasi',
+        'livechat'] /* v250 klik push chat membuka panel */
       .includes(muatan79 && muatan79.menu)
       ? muatan79.menu : 'notifikasi';
     const tag79 = /^pintaru-inhil-[a-z0-9-]{1,40}$/
@@ -382,7 +383,8 @@ self.addEventListener('notificationclick', (event) => {
     const menuData = dariData.searchParams.get('menu');
     if (dariData.origin === self.location.origin &&
         dariData.href.startsWith(scope) &&
-        ['dashboard', 'kkrtr', 'berkas', 'notifikasi'].includes(menuData)) {
+        ['dashboard', 'kkrtr', 'berkas', 'notifikasi',
+         'livechat'].includes(menuData)) { /* v250 */
       menu = menuData;
       target = dariData.href;
     }
