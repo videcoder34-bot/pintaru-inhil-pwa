@@ -13,10 +13,14 @@
   p{color:#c8d2d2;line-height:1.55;margin:0 0 14px}
   button,a.btn{display:inline-block;background:#20A2A0;color:#fff;border:0;border-radius:99px;padding:11px 22px;font-size:15px;font-weight:600;cursor:pointer;text-decoration:none;margin:4px}
   .sembunyi{display:none}
+  .putar248{width:44px;height:44px;margin:0 auto 16px;border-radius:50%;border:4px solid #263238;border-top-color:#20A2A0;animation:putar248 1s linear infinite}
+  @keyframes putar248{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.putar248{animation:none}}
 </style>
 </head>
 <body>
 <main>
+  <div id="putar248" class="putar248" aria-hidden="true"></div>
   <h1 id="judul">Menyelesaikan login Google…</h1>
   <p id="pesan" role="status">Meneruskan hasil login ke Pintaru Inhil. Mohon tunggu sebentar.</p>
   <button id="ulang" type="button" class="sembunyi">Coba lagi</button>
@@ -44,7 +48,9 @@
   var stateSah = /^[A-Za-z0-9-]{16,128}$/.test(state);
   var codeSah = /^[A-Za-z0-9._~\/-]{8,512}$/.test(code);
   var errorSah = /^[a-z_]{1,64}$/.test(error);
+  var putar248 = document.getElementById('putar248');
   function tampil(j, p, bolehUlang) {
+    if (putar248) putar248.classList.add('sembunyi');
     judul.textContent = j;
     pesan.textContent = p;
     ulang.classList.toggle('sembunyi', !bolehUlang);
@@ -83,6 +89,7 @@
   function teruskan() {
     if (jalan) return;
     jalan = true;
+    if (putar248) putar248.classList.remove('sembunyi');
     ulang.classList.add('sembunyi');
     judul.textContent = 'Menyelesaikan login Google…';
     pesan.textContent = 'Meneruskan hasil login ke Pintaru Inhil. ' +
