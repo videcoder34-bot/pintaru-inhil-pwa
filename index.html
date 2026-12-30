@@ -87,7 +87,7 @@
      EXEC?menu=<allowlist> pada muat awal — hash shell hilang di
      wrapper Apps Script dan tidak sampai ke aplikasi nested.
      'notifikasi' ikut allowlist untuk klik notifikasi push. */
-  var MENU = { dashboard: 1, kkrtr: 1, berkas: 1, notifikasi: 1, livechat: 1 }; /* v250 */
+  var MENU = { dashboard: 1, kkrtr: 1, kkpr: 1, penilaian: 1, pmp: 1, dokumen: 1, berkas: 1, notifikasi: 1, livechat: 1 }; /* v250+v279 */
   function menuSah(nilai) {
     var m = String(nilai || '').toLowerCase();
     return MENU[m] ? m : '';

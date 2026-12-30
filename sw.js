@@ -21,7 +21,7 @@
 // 7 hari + tolak waktu masa depan; sidik kunci = SHA-256 hex
 // penuh raw applicationServerKey (definisi shell, server
 // menyamakan).
-const CACHE = 'pintaru-inhil-shell-v210'; /* v278 */
+const CACHE = 'pintaru-inhil-shell-v211'; /* v279 */
 const PREFIX = 'pintaru-inhil-shell-';
 // Cache meta (hitungan badge + pending subscription) bukan aset
 // shell; jangan ikut terhapus saat versi cache shell berganti.
@@ -326,12 +326,20 @@ self.addEventListener('push', (event) => {
     } catch (e) { muatan79 = null; }
     const bersih79 = (v, maks) => String(v || '')
       .replace(/\s+/g, ' ').trim().slice(0, maks);
+    /* v279 isi lebih panjang (900) + baris baru dipertahankan
+       agar tampilan diperluas Android terbaca utuh */
+    const bersihIsi279 = (v) => String(v || '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[^\S\n]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n').trim().slice(0, 900);
     const judul79 = bersih79(muatan79 && muatan79.judul, 90) ||
       'Pintaru Inhil';
-    const isi79 = bersih79(muatan79 && muatan79.isi, 240) ||
+    const isi79 = bersihIsi279(muatan79 && muatan79.isi) ||
       'Ada notifikasi baru. Buka aplikasi untuk melihatnya.';
-    const menu79 = ['dashboard', 'kkrtr', 'berkas', 'notifikasi',
-        'livechat'] /* v250 klik push chat membuka panel */
+    const menu79 = ['dashboard', 'kkrtr', 'kkpr', 'penilaian',
+        'pmp', 'dokumen', 'berkas', 'notifikasi',
+        'livechat'] /* v250 + v279 menu data */
       .includes(muatan79 && muatan79.menu)
       ? muatan79.menu : 'notifikasi';
     const tag79 = /^pintaru-inhil-[a-z0-9-]{1,40}$/
@@ -383,8 +391,9 @@ self.addEventListener('notificationclick', (event) => {
     const menuData = dariData.searchParams.get('menu');
     if (dariData.origin === self.location.origin &&
         dariData.href.startsWith(scope) &&
-        ['dashboard', 'kkrtr', 'berkas', 'notifikasi',
-         'livechat'].includes(menuData)) { /* v250 */
+        ['dashboard', 'kkrtr', 'kkpr', 'penilaian', 'pmp',
+         'dokumen', 'berkas', 'notifikasi',
+         'livechat'].includes(menuData)) { /* v250+v279 */
       menu = menuData;
       target = dariData.href;
     }
