@@ -21,7 +21,7 @@
 // 7 hari + tolak waktu masa depan; sidik kunci = SHA-256 hex
 // penuh raw applicationServerKey (definisi shell, server
 // menyamakan).
-const CACHE = 'pintaru-inhil-shell-v214'; /* v282 */
+const CACHE = 'pintaru-inhil-shell-v215'; /* v283 */
 const PREFIX = 'pintaru-inhil-shell-';
 // Cache meta (hitungan badge + pending subscription) bukan aset
 // shell; jangan ikut terhapus saat versi cache shell berganti.
@@ -40,7 +40,6 @@ const SHELL = [
   './icons/favicon-32.png',
   './icons/badge-96.png',
   './icons/icon-notif-256.png',
-  './icons/avatar-asisten-ai-256.png',
   './login-poster.jpg',
   './ptr-hand.png'
 ];
@@ -348,7 +347,9 @@ self.addEventListener('push', (event) => {
     const tugas = [
       self.registration.showNotification(judul79, {
         body: isi79,
-        icon: 'icons/avatar-asisten-ai-256.png', /* v278 avatar Asisten AI di kiri; judul payload tetap */
+        /* v283 tanpa ikon besar: logo kanan dihapus,
+           tersisa logo aplikasi PWA di kiri saja.
+           Badge siluet kecil di kepala tetap. */
         badge: 'icons/badge-96.png',
         tag: tag79,
         renotify: true,
