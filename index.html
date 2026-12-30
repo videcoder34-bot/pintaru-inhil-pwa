@@ -53,6 +53,14 @@
   @keyframes slide{from{transform:translateX(-60%)}to{transform:translateX(210%)}}
   @media (prefers-reduced-motion:reduce){#splash .bar i{animation:none;width:100%}}
   #fallback{display:none;font-size:13px;color:#9aa0a0;text-align:center;padding:0 24px}
+  /* v280 iOS full layar: iframe menempel tepi bawah
+     (tidak lagi dikurangi safe-area bawah/home
+     indicator yang menyisakan strip hitam); geser
+     atas tetap. Gerbang ini hanya benar di iOS,
+     Android memakai aturan #app di atas apa adanya. */
+  @supports (-webkit-touch-callout:none){
+    #app{bottom:0;height:auto}
+  }
   #fallback a{color:#2fc4c2}
 </style>
 </head>
@@ -234,6 +242,33 @@
     try { sumberAplikasi.postMessage(msg, originAplikasi); return true; }
     catch (e) { return false; }
   }
+  /* v280: env(safe-area-inset-bottom) di iframe lintas-
+     origin iOS = 0, aplikasi tidak tahu tinggi home
+     indicator. Shell mengukurnya (probe padding env)
+     dan mengirimkannya; aplikasi memakainya hanya
+     untuk padding bawah navigasi iOS. Di Android nilai
+     ini 0/kecil dan aturan CSS-nya tidak berlaku. */
+  function ukurSafeBawah280() {
+    try {
+      var probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;left:0;bottom:0;' +
+        'width:0;height:0;visibility:hidden;pointer-events:none;' +
+        'padding-bottom:env(safe-area-inset-bottom,0px)';
+      document.body.appendChild(probe);
+      var px = parseFloat(
+        getComputedStyle(probe).paddingBottom) || 0;
+      probe.remove();
+      return Math.max(0, Math.min(60, Math.round(px)));
+    } catch (e) { return 0; }
+  }
+  function kirimSafeBawah280() {
+    kirimKeAplikasi({ type: 'pintaru-safe-area280',
+                      bawah: ukurSafeBawah280() });
+  }
+  window.addEventListener('resize', kirimSafeBawah280);
+  window.addEventListener('orientationchange', function () {
+    setTimeout(kirimSafeBawah280, 250);
+  });
   function mintaMenu(menu) {
     var m = menuSah(menu);
     if (!m) return;
@@ -901,6 +936,7 @@
         kirimBootSync(e.source, e.origin);
         tawarkanPembaruan(true); /* tawaran saat aplikasi siap */
       }
+      kirimSafeBawah280(); /* v280 padding nav iOS */
       /* Antrean menu diteruskan FIFO persis urutan klik. */
       var antrean = menuAntrean;
       menuAntrean = [];
