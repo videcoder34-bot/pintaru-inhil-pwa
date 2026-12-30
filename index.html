@@ -65,10 +65,15 @@
      (screenshot iPhone 30 Des 16.26 WIB). Tinggi
      kini eksplisit: layar penuh dikurangi safe-area
      atas, tepi bawah tetap menempel layar. */
+  /* v286: atas iOS terlalu mepet status bar
+     (screenshot 30 Des 18.11 WIB) — iframe digeser
+     turun 12px di bawah safe-area atas, tinggi
+     dikurangi sama banyak agar bawah tetap penuh. */
   @supports (-webkit-touch-callout:none){
     #app{bottom:auto;
-      height:calc(100% - env(safe-area-inset-top,0px));
-      height:calc(100dvh - env(safe-area-inset-top,0px))}
+      top:calc(env(safe-area-inset-top,0px) + 12px);
+      height:calc(100% - env(safe-area-inset-top,0px) - 12px);
+      height:calc(100dvh - env(safe-area-inset-top,0px) - 12px)}
   }
   #fallback a{color:#2fc4c2}
 </style>
@@ -307,9 +312,14 @@
   function pakuTinggiIos285() {
     if (!ios285) return;
     try {
-      var tinggi = Math.round(window.innerHeight) -
-        ukurSafeAtas285();
-      if (tinggi > 200) app.style.height = tinggi + 'px';
+      /* v286: jarak atas 12px di bawah safe-area,
+         tinggi dikurangi sama banyak (bawah penuh) */
+      var atas286 = ukurSafeAtas285() + 12;
+      var tinggi = Math.round(window.innerHeight) - atas286;
+      if (tinggi > 200) {
+        app.style.top = atas286 + 'px';
+        app.style.height = tinggi + 'px';
+      }
     } catch (e285) {}
   }
   if (ios285) {
