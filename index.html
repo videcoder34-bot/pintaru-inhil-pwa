@@ -793,10 +793,24 @@
       tujuan.postMessage({ type: 'pintaru-badge-minta' }, [kanal.port2]);
     } catch (e) { clearTimeout(timer); }
   }
-  function sesiBerakhir() {
+  var SESI_PWA282_KEY = 'pintaru-sesi-pwa282';
+  function refreshSah282Shell(v) {
+    return typeof v === 'string' &&
+      /^pwa282\.[0-9a-f-]{36}\.[0-9a-f]{64}$/i.test(v);
+  }
+  function sesiBerakhir(alasan282) {
     /* logout/ganti akun: pending subscription akun lama tidak
        boleh diteruskan ke sesi berikutnya */
     bersihkanPending();
+    /* v282 refresh ingat-perangkat hanya dibuang saat
+       logout/ganti akun; sesi-berakhir biasa mempertahankannya
+       agar aplikasi bisa memulihkan masuk diam-diam */
+    if (alasan282 === 'logout' ||
+        alasan282 === 'logout-tab-lain' ||
+        alasan282 === 'ganti-akun') {
+      try { localStorage.removeItem(SESI_PWA282_KEY); }
+      catch (err) {}
+    }
     try { localStorage.setItem('pintaru-badge-count', '0'); } catch (e) {}
     kirimKeSw({ type: 'pintaru-badge-sync', count: 0,
                 waktu: Date.now() });
@@ -965,7 +979,7 @@
     if (d.type === 'pintaru-sesi-berakhir' ||
         d.type === 'pintaru-logout' ||
         d.type === 'pintaru-ganti-akun') {
-      sesiBerakhir();
+      sesiBerakhir(d.alasan || d.type.replace('pintaru-', ''));
       return;
     }
     if (d.type === 'pintaru-terapkan-pembaruan') {
@@ -1164,6 +1178,48 @@
     };
     if (d.aksi && d.aksi.indexOf('passkey-') === 0) {
       tanganiPasskey240(d, balas); return;
+    }
+    /* v282 simpan/ambil/hapus refresh ingat-perangkat di
+       origin shell (persisten untuk PWA terpasang) */
+    if (d.aksi === 'sesi-pwa-ambil') {
+      var simpan282 = null;
+      try {
+        simpan282 = JSON.parse(
+          localStorage.getItem(SESI_PWA282_KEY) || 'null');
+      } catch (err) {}
+      if (simpan282 && refreshSah282Shell(simpan282.refresh))
+        balas({ ok: true, refresh: simpan282.refresh,
+                username: String(simpan282.username || '') });
+      else balas({ ok: true, refresh: '', username: '' });
+      return;
+    }
+    if (d.aksi === 'sesi-pwa-simpan') {
+      if (!refreshSah282Shell(d.refresh)) {
+        balas({ ok: false, alasan: 'refresh-tidak-valid' });
+        return;
+      }
+      try {
+        localStorage.setItem(SESI_PWA282_KEY, JSON.stringify({
+          refresh: d.refresh,
+          username: String(d.username || '').slice(0, 64),
+          pada: Date.now() }));
+      } catch (err) {
+        balas({ ok: false, alasan: 'storage-gagal' }); return;
+      }
+      /* minta storage persisten agar tidak dibersihkan
+         browser saat ruang sempit (best effort) */
+      try {
+        if (navigator.storage && navigator.storage.persist)
+          navigator.storage.persist().catch(function () {});
+      } catch (err) {}
+      balas({ ok: true });
+      return;
+    }
+    if (d.aksi === 'sesi-pwa-hapus') {
+      try { localStorage.removeItem(SESI_PWA282_KEY); }
+      catch (err) {}
+      balas({ ok: true });
+      return;
     }
     if (d.aksi === 'push-status') {
       if (!('serviceWorker' in navigator) || !('PushManager' in window) ||
