@@ -57,9 +57,18 @@
      (tidak lagi dikurangi safe-area bawah/home
      indicator yang menyisakan strip hitam); geser
      atas tetap. Gerbang ini hanya benar di iOS,
-     Android memakai aturan #app di atas apa adanya. */
+     Android memakai aturan #app di atas apa adanya.
+     v285: height:auto pada iframe (elemen replaced)
+     TIDAK meregang mengikuti top+bottom — iframe
+     runtuh ke tinggi intrinsik ~150px, hanya kartu
+     atas login yang tampil, sisanya hitam shell
+     (screenshot iPhone 30 Des 16.26 WIB). Tinggi
+     kini eksplisit: layar penuh dikurangi safe-area
+     atas, tepi bawah tetap menempel layar. */
   @supports (-webkit-touch-callout:none){
-    #app{bottom:0;height:auto}
+    #app{bottom:auto;
+      height:calc(100% - env(safe-area-inset-top,0px));
+      height:calc(100dvh - env(safe-area-inset-top,0px))}
   }
   #fallback a{color:#2fc4c2}
 </style>
@@ -269,6 +278,52 @@
   window.addEventListener('orientationchange', function () {
     setTimeout(kirimSafeBawah280, 250);
   });
+  /* v285 pengaman tinggi iframe iOS: paku tinggi
+     piksel = innerHeight - safe-area atas, khusus
+     iOS (gerbang -webkit-touch-callout), saat muat,
+     resize, dan orientasi. dvh standalone iOS bisa
+     basi sesudah rotasi; piksel innerHeight selalu
+     tinggi jendela saat ini. Android tidak disentuh
+     (aturan CSS #app apa adanya). */
+  var ios285 = false;
+  try {
+    ios285 = !!(window.CSS && CSS.supports &&
+      CSS.supports('-webkit-touch-callout', 'none'));
+  } catch (e285) { ios285 = false; }
+  function ukurSafeAtas285() {
+    try {
+      var probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;left:0;top:0;' +
+        'width:0;height:0;visibility:hidden;' +
+        'pointer-events:none;' +
+        'padding-top:env(safe-area-inset-top,0px)';
+      document.body.appendChild(probe);
+      var px = parseFloat(
+        getComputedStyle(probe).paddingTop) || 0;
+      probe.remove();
+      return Math.max(0, Math.min(80, Math.round(px)));
+    } catch (e285) { return 0; }
+  }
+  function pakuTinggiIos285() {
+    if (!ios285) return;
+    try {
+      var tinggi = Math.round(window.innerHeight) -
+        ukurSafeAtas285();
+      if (tinggi > 200) app.style.height = tinggi + 'px';
+    } catch (e285) {}
+  }
+  if (ios285) {
+    pakuTinggiIos285();
+    window.addEventListener('resize', pakuTinggiIos285);
+    window.addEventListener('orientationchange', function () {
+      setTimeout(pakuTinggiIos285, 250);
+      setTimeout(pakuTinggiIos285, 600);
+    });
+    if (window.visualViewport &&
+        window.visualViewport.addEventListener)
+      window.visualViewport.addEventListener(
+        'resize', pakuTinggiIos285);
+  }
   function mintaMenu(menu) {
     var m = menuSah(menu);
     if (!m) return;
