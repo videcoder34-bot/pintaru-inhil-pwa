@@ -24,7 +24,7 @@
   <h1 id="judul">Menyelesaikan login Google…</h1>
   <p id="pesan" role="status">Meneruskan hasil login ke Pintaru Inhil. Mohon tunggu sebentar.</p>
   <button id="ulang" type="button" class="sembunyi">Coba lagi</button>
-  <a id="cadangan" class="btn sembunyi" href="https://pintaru-inhil.my.id">Kembali ke Pintaru Inhil</a>
+  <a id="cadangan" class="btn sembunyi" href="https://pintaru-inhil.blogspot.com">Kembali ke Pintaru Inhil</a>
 </main>
 <script>
 (function () {
@@ -61,8 +61,8 @@
        aplikasi yang dikenal (bukan '*'). Bila opener adalah iframe
        aplikasi berorigin googleusercontent, sinyal ini memang tidak
        sampai — polling aplikasi tetap jalur utama penentu selesai. */
-    var origins85 = ['https://pintaru-inhil.my.id',
-      'https://videcoder34-bot.github.io',
+    var origins85 = ['https://pintaru-inhil.blogspot.com',
+      'https://pintaru-inhil.my.id',
       'https://script.google.com'];
     try {
       if (window.opener) {
@@ -81,10 +81,17 @@
       'Pintaru Inhil lalu ulangi Masuk dengan Google.', false);
     return;
   }
+  var nonce297 = '';
+  try { var n297 = JSON.parse(localStorage.getItem(
+    'pintaru-oauth-nonce297') || 'null');
+    localStorage.removeItem('pintaru-oauth-nonce297');
+    if (n297 && n297.exp > Date.now()) nonce297 = n297.nonce || '';
+  } catch (e297) {}
   var tujuan = EXEC + '?' + (errorSah && !codeSah
     ? 'error=' + encodeURIComponent(error)
     : 'code=' + encodeURIComponent(code)) +
-    '&state=' + encodeURIComponent(state);
+    '&state=' + encodeURIComponent(state) +
+    (nonce297 ? '&nonce297=' + encodeURIComponent(nonce297) : '');
   var jalan = false;
   function teruskan() {
     if (jalan) return;

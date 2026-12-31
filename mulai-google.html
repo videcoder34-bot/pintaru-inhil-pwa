@@ -1,0 +1,19 @@
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>Login Google Pintaru Inhil</title></head>
+<body style="font-family:system-ui,sans-serif;background:#000;color:#fff;display:flex;align-items:center;justify-content:center;min-height:100dvh;margin:0">
+<p>Membuka login Google…</p><script>
+(function(){'use strict';
+if(!window.opener){document.body.textContent='Buka login Google dari Pintaru Inhil.';return;}
+window.addEventListener('message',function(e){
+ var sah=['https://pintaru-inhil.my.id','https://pintaru-inhil.blogspot.com','https://script.google.com'];
+ var ok=sah.indexOf(e.origin)>=0||/^-script\.googleusercontent\.com$/.test(new URL(e.origin).hostname.slice(-31))||e.origin.endsWith('-script.googleusercontent.com');
+ if(e.source!==window.opener||!ok||!e.data||e.data.type!=='pintaru-oauth-mulai')return;
+ var u;try{u=new URL(e.data.url);}catch(x){return;}
+ if(u.host!=='accounts.google.com')return;
+ try{localStorage.setItem('pintaru-oauth-nonce297',JSON.stringify({nonce:String(e.data.nonce||''),exp:Date.now()+600000}));}catch(x){}
+ location.replace(u.href);
+});
+window.opener.postMessage({type:'pintaru-oauth-siap'},'*');
+})();
+</script></body></html>
