@@ -82,11 +82,23 @@
     return;
   }
   var nonce297 = '';
-  try { var n297 = JSON.parse(localStorage.getItem(
-    'pintaru-oauth-nonce297') || 'null');
-    localStorage.removeItem('pintaru-oauth-nonce297');
+  /* v322 baca local/sessionStorage, JANGAN hapus dulu:
+     fetch gagal + tombol Coba lagi harus tetap membawa
+     nonce yang sama; dihapus sesudah fetch selesai. */
+  try {
+    var mentah322 = localStorage.getItem(
+      'pintaru-oauth-nonce297');
+    if (!mentah322) mentah322 = sessionStorage.getItem(
+      'pintaru-oauth-nonce297');
+    var n297 = JSON.parse(mentah322 || 'null');
     if (n297 && n297.exp > Date.now()) nonce297 = n297.nonce || '';
   } catch (e297) {}
+  function hapusNonce322() {
+    try { localStorage.removeItem('pintaru-oauth-nonce297'); }
+    catch (e) {}
+    try { sessionStorage.removeItem('pintaru-oauth-nonce297'); }
+    catch (e) {}
+  }
   var tujuan = EXEC + '?' + (errorSah && !codeSah
     ? 'error=' + encodeURIComponent(error)
     : 'code=' + encodeURIComponent(code)) +
@@ -104,6 +116,7 @@
     fetch(tujuan, { mode: 'no-cors', credentials: 'omit',
       cache: 'no-store', referrerPolicy: 'no-referrer',
       keepalive: true }).then(function () {
+      hapusNonce322(); /* v322 selesai diteruskan */
       sinyal();
       if (errorSah && !codeSah) {
         tampil('Login Google dibatalkan',

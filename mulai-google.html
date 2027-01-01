@@ -5,13 +5,35 @@
 <p>Membuka login Google…</p><script>
 (function(){'use strict';
 if(!window.opener){document.body.textContent='Buka login Google dari Pintaru Inhil.';return;}
+/* v322 uji penyimpanan nonce lebih dulu */
+var uji322=false;
+try{localStorage.setItem('pintaru-oauth-uji322','1');
+ uji322=localStorage.getItem('pintaru-oauth-uji322')==='1';
+ localStorage.removeItem('pintaru-oauth-uji322');}catch(x){}
+if(!uji322){try{sessionStorage.setItem('pintaru-oauth-uji322','1');
+ uji322=sessionStorage.getItem('pintaru-oauth-uji322')==='1';
+ sessionStorage.removeItem('pintaru-oauth-uji322');}catch(x){}}
+if(!uji322){document.body.textContent='Browser memblokir penyimpanan penanda login Google. Izinkan cookie/penyimpanan situs pintaru-inhil.my.id lalu ulangi Masuk dengan Google.';
+ try{window.opener.postMessage({type:'pintaru-oauth-gagal322',pesan:'Browser memblokir penyimpanan penanda login Google. Izinkan cookie/penyimpanan situs pintaru-inhil.my.id lalu tekan Masuk dengan Google lagi.'},'*');}catch(x){}
+ return;}
 window.addEventListener('message',function(e){
  var sah=['https://pintaru-inhil.my.id','https://pintaru-inhil.blogspot.com','https://script.google.com'];
  var ok=sah.indexOf(e.origin)>=0||/^-script\.googleusercontent\.com$/.test(new URL(e.origin).hostname.slice(-31))||e.origin.endsWith('-script.googleusercontent.com');
  if(e.source!==window.opener||!ok||!e.data||e.data.type!=='pintaru-oauth-mulai')return;
  var u;try{u=new URL(e.data.url);}catch(x){return;}
  if(u.host!=='accounts.google.com')return;
- try{localStorage.setItem('pintaru-oauth-nonce297',JSON.stringify({nonce:String(e.data.nonce||''),exp:Date.now()+600000}));}catch(x){}
+ /* v322 simpan nonce + verifikasi baca-balik; gagal
+    simpan diam-diam membuat callback pasti ditolak
+    nonce, jadi gagal jujur sebelum ke Google. */
+ var simpan322=JSON.stringify({nonce:String(e.data.nonce||''),exp:Date.now()+600000});
+ var ok322=false;
+ try{localStorage.setItem('pintaru-oauth-nonce297',simpan322);
+  ok322=localStorage.getItem('pintaru-oauth-nonce297')===simpan322;}catch(x){}
+ try{sessionStorage.setItem('pintaru-oauth-nonce297',simpan322);
+  ok322=ok322||sessionStorage.getItem('pintaru-oauth-nonce297')===simpan322;}catch(x){}
+ if(!ok322){document.body.textContent='Browser memblokir penyimpanan penanda login Google. Izinkan cookie/penyimpanan situs pintaru-inhil.my.id lalu ulangi Masuk dengan Google.';
+  try{window.opener.postMessage({type:'pintaru-oauth-gagal322',pesan:'Browser memblokir penyimpanan penanda login Google. Izinkan cookie/penyimpanan situs pintaru-inhil.my.id lalu tekan Masuk dengan Google lagi.'},'*');}catch(x){}
+  return;}
  location.replace(u.href);
 });
 window.opener.postMessage({type:'pintaru-oauth-siap'},'*');
